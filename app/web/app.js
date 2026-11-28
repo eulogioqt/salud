@@ -338,7 +338,7 @@ const tx = (s) => h("span", { class: "tx" }, s);
 function icon(name) {
   const P = {
     x: "M6 6l12 12M18 6L6 18", back: "M15 18l-6-6 6-6", left: "M15 18l-6-6 6-6", right: "M9 18l6-6-6-6",
-    plus: "M12 5v14M5 12h14", ok: "M5.5 12.5l4 4L18.5 7.5", key: "M7.5 15a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7zM11 11.5h10M18 11.5v3M15 11.5v2", edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4", search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3", lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z",
+    plus: "M12 5v14M5 12h14", clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2", ok: "M5.5 12.5l4 4L18.5 7.5", key: "M7.5 15a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7zM11 11.5h10M18 11.5v3M15 11.5v2", edit: "M4 20h4L19 9l-4-4L4 16zM14 6l4 4", search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.3-4.3", lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z",
     star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z", chev: "M6 9l6 6 6-6",
     minus: "M5 12h14", image: "M4 5h16v14H4zM8.5 10.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM20 15l-5-5-9 9", bars: "M5 20v-7M12 20V5M19 20v-11", barcode: "M4 5v14M7 5v14M10 5v14M14 5v14M16 5v14M20 5v14", camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", out: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
     phone: "M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM11 18.5h2",
@@ -365,14 +365,6 @@ function mono(name, cat, img, lg) {
 // Solo se marca lo que es menos fiable que la etiqueta (estimación, provisional, pendiente): lo bueno no necesita etiqueta.
 // Qué es aproximado en una entrada: un badge por cada cosa. «Cantidad a ojo» (no pesada) y «Valores a ojo» (no son de la
 // etiqueta ni de tu histórico: estimados o sin confirmar). Una comida estimada entera lleva los dos.
-function estBadges(es) {
-  es = [].concat(es);
-  const whole = es.some((e) => e.kind === "estimacion");
-  const qty = whole || es.some((e) => e.qty_est), vals = whole || es.some((e) => ["estimacion", "provisional", "pendiente"].includes(e.quality));
-  return [qty ? h("span", { class: "q qest", title: whole ? "Comida estimada: la cantidad es a ojo" : "No se ha pesado ni contado: cantidad a ojo" }, "Cantidad a ojo") : null,
-    vals ? h("span", { class: "q estimacion", title: whole ? "Comida estimada: los valores son una estimación" : "Los valores no son de la etiqueta: estimados o sin confirmar" }, "Valores a ojo") : null].filter(Boolean);
-}
-const estTag = (es) => { const b = estBadges(es); return b.length ? h("span", { class: "estb" }, b) : null; };
 // Valores de la etiqueta (a mano o de Open Food Facts): una marca discreta junto al nombre
 // Valores de la etiqueta (a mano o de Open Food Facts): un sello en la esquina de la foto (en las tarjetas y en las listas)
 const isLbl = (f) => !!(f && f.status === "etiqueta" && f.kind !== "receta" && !isSupp(f));
@@ -381,6 +373,54 @@ const SEAL_TIP = "Valores de la etiqueta\nVerificados: copiados de la etiqueta o
 // En las tarjetas: el sello con «Etiqueta» (se entiende sin más); en las listas, solo el sello. Mantener pulsado o pasar el ratón: qué significa
 const lblSeal = (big) => h("span", { class: "lbls" + (big ? " big" : ""), "data-tip": SEAL_TIP, html: SEAL_SVG + (big ? "<b>Etiqueta</b>" : "") });
 const withSeal = (el, f) => (isLbl(f) ? h("span", { class: "lblw" }, el, lblSeal()) : el);
+// ---------------------------------------------------- piezas comunes de las fichas de comida
+// Distintivos: ≈ ámbar = valores estimados; ojo = cantidad a ojo; sello verde en la foto = valores de la etiqueta
+const APPROX_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 9.5c2-2 4-2 7 0s5 2 7 0M5 15.5c2-2 4-2 7 0s5 2 7 0"/></svg>';
+const EYE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg>';
+const FORK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v8a2 2 0 0 0 2 2v8M5 3v5a2 2 0 0 0 4 0V3M17 21V3c-2 1-3 4-3 7h3"/></svg>';
+const EST_TIP = "Valores estimados\nNo vienen de una etiqueta: comida fuera o producto sin etiqueta";
+const EYE_TIP = "Cantidad a ojo\nSin pesar ni contar";
+const bEst = (big) => h("span", { class: "n-b est" + (big ? " big" : ""), "data-tip": EST_TIP, html: APPROX_SVG + (big ? "<b>Estimado</b>" : "") });
+const eyeMark = () => h("span", { class: "n-eye", "data-tip": EYE_TIP, html: EYE_SVG });
+const isEstQ = (q) => ["estimacion", "provisional", "pendiente"].includes(q);
+const estOf = (es) => [].concat(es).some((e) => e.kind === "estimacion" || isEstQ(e.quality));
+// Compatibilidad: donde antes iban las pastillas «Cantidad a ojo» / «Valores a ojo», ahora el ≈ (si los valores son estimados)
+const estTag = (es) => (estOf(es) ? bEst() : null);
+const forkMono = (big) => h("span", { class: "mono est-m" + (big ? " lg" : ""), html: FORK_SVG });
+// Foto del producto con el sello de la etiqueta (o los cubiertos si es una comida fuera)
+const entryPhoto = (e, fo, big) => (e.kind === "estimacion" ? forkMono(big) : withSeal(mono(e.name, fo.category, fo.image, big), fo));
+// Comida y hora como pastillas (la comida es un desplegable; la hora, el selector del sistema)
+function mealPill(val) {
+  const sel = h("select", { "aria-label": "Comida" }, MEALS.map(([k, l]) => h("option", { value: k, selected: k === (val || defaultMeal()) }, l)));
+  return { el: h("label", { class: "n-pill sel" }, sel, icon("chev")), get value() { return sel.value; } };
+}
+function timePill(val) {
+  // Sin hora: «Sin hora» en vez de «--:--»; al tocar, el selector del sistema
+  const inp = h("input", { type: "time", value: val || "", "aria-label": "Hora" });
+  const empty = h("span", { class: "n-pill-e" }, "Sin hora");
+  const el = h("label", { class: "n-pill time" + (val ? "" : " empty") }, icon("clock"), empty, inp);
+  const sync = () => el.classList.toggle("empty", !inp.value);
+  inp.addEventListener("change", sync); inp.addEventListener("input", sync); inp.addEventListener("blur", sync);
+  el.addEventListener("click", () => { if (!el.classList.contains("empty")) return; el.classList.remove("empty"); try { inp.showPicker(); } catch (e) { inp.focus(); } });
+  return { el, get value() { return inp.value || null; }, input: inp };
+}
+const whenPills = (meal, time, right) => h("div", { class: "n-when" }, meal.el, time.el, right || null);
+// kcal grandes y las tres casillas de macros (las mismas en todas las fichas)
+function kcalBig(n, extra) {
+  return h("div", { class: "n-sum" }, h("b", { class: "num" }, v(n, "kcal"), h("small", null, "kcal")), extra || null);
+}
+function macroTiles(n) {
+  return h("div", { class: "n-mac" }, [["p", "Proteína", "protein_g"], ["c", "Carbos", "carbs_g"], ["g", "Grasas", "fat_g"]].map(([k, l, f]) =>
+    h("div", null, h("span", null, h("i", { class: "d-" + k }), l), h("b", { class: "num" }, v(n, f, n && n[f] != null && n[f] < 10 ? 1 : 0), " g"))));
+}
+// Cabecera de ficha: foto, nombre, línea gris y (opcional) distintivo
+const nHead = (ph, name, sub, badge) => h("div", { class: "n-hd" }, ph, h("div", { class: "n-hd-t" }, h("b", null, name), sub ? h("span", null, sub) : null, badge || null));
+// Contador con − y + (cantidad o raciones)
+function stepperEl(input, onStep) {
+  return h("div", { class: "n-step" }, h("button", { type: "button", onclick: () => onStep(-1), "aria-label": "Menos" }, icon("minus")), input,
+    h("button", { type: "button", onclick: () => onStep(1), "aria-label": "Más" }, icon("plus")));
+}
+const primaryBtn = (txt, onclick) => h("button", { class: "btn primary lg n-btn", onclick }, txt);
 const lblMark = () => null;
 function qBadge(q) { return q && q !== "etiqueta" ? h("span", { class: "q " + q, title: QUAL[q] }, QUAL[q]) : null; }
 function macroTxt(n, cls = "mc") {
@@ -1265,36 +1305,33 @@ function suppStatsPanel(L) {
 function groupSheet(name, tpl, grp, tot, closed, itemEl) {
   const e0 = grp[0];
   const body = [
-    h("div", { class: "mprev mprev1" }, h("div", { class: "mp2" }, h("b", { class: "num" }, v(tot, "kcal")), h("span", null, " kcal")), chipsOf(tot)),
-    h("div", { class: "list tpl-sum" }, grp.map((x) => itemEl(x, true)))];
-  const sh = sheet(name, body, closed ? null : [
+    nHead(tpl && tpl.image ? mono(name, "comida", tpl.image, true) : mono(name, "comida", null, true), name,
+      [MEALS.find((m) => m[0] === e0.meal)[1], e0.time, `${grp.length} alimentos`].filter(Boolean).join(" · "), estOf(grp) ? bEst(true) : null),
+    kcalBig(tot), macroTiles(tot),
+    h("div", { class: "n-list" }, grp.map((x) => itemEl(x, true)))];
+  const sh = sheet("Receta", body, closed ? null : [
     h("button", { class: "btn ghost danger", onclick: (ev) => confirmDel(ev, async () => {
       await act(async () => { for (const x of grp) await api("DELETE", "/api/entries/" + x.id); }, `${name} quitada`); sh.close(); }) }, "Quitar"),
-    h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => sh.close() }, "Cerrar")],
-    { sub: [MEALS.find((m) => m[0] === e0.meal)[1], e0.time, `${grp.length} alimentos`].filter(Boolean).join(" · "), key: "grp" });
+    h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => sh.close() }, "Cerrar")], { key: "grp" });
 }
+// Una comida del día: su nombre con lo que suma y una lista compacta (foto, nombre, cantidad y kcal); las recetas, en una fila que se despliega
 function mealBlock(st, meal, closed) {
   const supIds = new Set((st.supplements || []).map((x) => x.id));
   const supHide = new Set(Object.values(st.meals).flatMap((m) => m.entries).filter((e) => supIds.has(e.food_id)).map((e) => e.id));
   const m0 = st.meals[meal], m = supHide.size ? { ...m0, entries: m0.entries.filter((e) => !supHide.has(e.id)) } : m0;
-  if (meal === "otro" && !m.entries.length && closed) return null;
-  // El nombre de la comida y, debajo y en pequeño, lo que suma (kcal y P/C/G)
-  const head = h("div", { class: "meal-h mh2" }, h("div", { class: "mh-t" }, h("h3", null, m.label),
-    m.entries.length ? h("div", { class: "mh-s" }, h("span", { class: "mt num" }, h("b", null, v(m.totals, "kcal")), " kcal"),
-      h("span", { class: "mchips num" }, h("i", { class: "p" }, v(m.totals, "protein_g")), h("i", { class: "c" }, v(m.totals, "carbs_g")), h("i", { class: "g" }, v(m.totals, "fat_g")))) : null),
-    closed ? null : h("button", { class: "add-btn add", onclick: () => addSheet(meal) }, "+ Añadir"));
-  if (!m.entries.length) return h("div", { class: "meal" }, head, closed ? h("div", { class: "empty-meal" }, "—") : h("div", { class: "empty-meal", onclick: () => addSheet(meal) }, "Añadir " + m.label.toLowerCase()));
-  const list = h("div", { class: "list" });
+  if (!m.entries.length && closed) return meal === "otro" ? null : h("div", { class: "n-meal" }, h("div", { class: "n-mh" }, h("h3", null, m.label)), h("div", { class: "n-empty" }, "Nada apuntado"));
+  const head = h("div", { class: "n-mh" }, h("h3", null, m.label), m.entries.length ? h("span", { class: "k" }, chipsOf(m.totals), h("b", { class: "num" }, v(m.totals, "kcal")), h("small", null, "kcal")) : null);
+  const addRow = (solo) => closed ? null : h("button", { type: "button", class: "n-add" + (solo ? " solo" : ""), onclick: () => addSheet(meal) }, h("i", null, icon("plus")), "Añadir");
+  if (!m.entries.length) return h("div", { class: "n-meal" }, head, addRow(true));
   const foodOf = (id) => (S.catalog && S.catalog.foods || []).find((f) => f.id === id) || {};
-  const chips = (n) => h("div", { class: "mchips num" }, h("i", { class: "p" }, v(n, "protein_g")), h("i", { class: "c" }, v(n, "carbs_g")), h("i", { class: "g" }, v(n, "fat_g")));
-  const itemEl = (e, child) => { const fo = foodOf(e.food_id);
-    return h("div", { class: "item b" + (child ? " child" : ""), onclick: (ev) => { ev.stopPropagation(); closed ? entryInfo(e) : entrySheet(e); } },
-      mono(e.name, fo.category, fo.image),
-      h("div", { class: "it-m" }, h("div", { class: "nm" }, h("span", { class: "ell" }, fo.id && e.name === fo.name ? dname(fo) : e.name), estTag(e)),
-        h("div", { class: "sub" }, estTag(e), [e.kind === "estimacion" ? null : e.time, e.kind === "estimacion" && e.unit_label === "ración estimada" ? null : e.unit_label, e.kind === "estimacion" ? e.time : null].filter(Boolean).join(" · ")),
-        chips(e)),
-      h("div", { class: "kc num" }, v(e, "kcal"), h("small", null, "kcal"))); };
-  // Las comidas habituales se muestran como un solo plato (desplegable con sus ingredientes)
+  const itemEl = (e, child) => { const fo = foodOf(e.food_id), est = e.kind === "estimacion";
+    const qty = est && e.unit_label === "ración estimada" ? "" : e.unit_label;
+    return h("div", { class: "n-row click" + (child ? " kid" : ""), onclick: (ev) => { ev.stopPropagation(); closed ? entryInfo(e) : entrySheet(e); } },
+      entryPhoto(e, fo),
+      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, fo.id && e.name === fo.name ? dname(fo) : e.name), estOf(e) ? bEst() : null),
+        qty || e.qty_est ? h("span", { class: "s" }, e.qty_est && !est ? eyeMark() : null, qty || "") : null),
+      h("span", { class: "kc num" }, v(e, "kcal"), h("small", null, "kcal"))); };
+  const list = h("div", { class: "n-list" });
   const es = m.entries;
   for (let i = 0; i < es.length; i++) {
     const e = es[i];
@@ -1307,21 +1344,20 @@ function mealBlock(st, meal, closed) {
       tot[f] = grp.reduce((a, x) => a + (x[f] || 0), 0);
       if (grp.some((x) => x[f] == null || (x.missing || []).includes(f))) tot.missing.push(f);
     }
-    const worst = grp.map((x) => x.quality).sort((a, b) => QORDER.indexOf(b) - QORDER.indexOf(a))[0];
     const key = e.date + ":" + e.template_id + ":" + e.id;
     S.openTpl = S.openTpl || {};
-    const kids = h("div", { class: "tpl-kids" + (S.openTpl[key] ? "" : " hidden") }, grp.map((x) => itemEl(x, true)));
-    // Tocar la fila: su resumen (lo que suma y sus alimentos); la flecha: desplegar los alimentos aquí mismo
+    const kids = h("div", { class: "n-kids" + (S.openTpl[key] ? "" : " hidden") }, grp.map((x) => itemEl(x, true)));
+    // Tocar la fila: su resumen; la flecha: desplegar sus alimentos aquí mismo
     const tname = tpl ? tpl.name : "Receta";
-    const chev = h("button", { type: "button", class: "tpl-chev", "aria-label": "Ver los alimentos", onclick: (ev) => { ev.stopPropagation(); S.openTpl[key] = !S.openTpl[key]; kids.classList.toggle("hidden"); row.classList.toggle("open"); } }, icon("right"));
-    const row = h("div", { class: "item b tpl" + (S.openTpl[key] ? " open" : ""), onclick: () => groupSheet(tname, tpl, grp, tot, closed, itemEl) },
+    const chev = h("button", { type: "button", class: "n-chev", "aria-label": "Ver los alimentos", onclick: (ev) => { ev.stopPropagation(); S.openTpl[key] = !S.openTpl[key]; kids.classList.toggle("hidden"); row.classList.toggle("open"); } }, icon("right"));
+    const row = h("div", { class: "n-row click" + (S.openTpl[key] ? " open" : ""), onclick: () => groupSheet(tname, tpl, grp, tot, closed, itemEl) },
       mono(tname, "comida", tpl && tpl.image),
-      h("div", { class: "it-m" }, h("div", { class: "nm" }, h("span", { class: "ell" }, tname), estTag(grp)),
-        h("div", { class: "sub" }, estTag(grp), [e.time, `${grp.length} ${grp.length === 1 ? "alimento" : "alimentos"}`].filter(Boolean).join(" · ")), chips(tot)),
-      h("div", { class: "kc num" }, v(tot, "kcal"), h("small", null, "kcal")), chev);
-    list.append(h("div", { class: "tpl-grp" }, row, kids));
+      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, tname), estOf(grp) ? bEst() : null), h("span", { class: "s" }, `${grp.length} ${grp.length === 1 ? "alimento" : "alimentos"}`)),
+      h("span", { class: "kc num" }, v(tot, "kcal"), h("small", null, "kcal")), chev);
+    list.append(row, kids);
   }
-  return h("div", { class: "meal" }, head, list);
+  list.append(addRow(false));
+  return h("div", { class: "n-meal" }, head, list);
 }
 
 // --------------------------------------------------------- alta de comidas
@@ -1468,108 +1504,179 @@ function tplTile(t, onclick) {
 }
 const foodById = (id) => S.catalog.foods.find((f) => f.id === id);
 
+// Añadir comida: la comida y la hora arriba, el buscador (con el escáner) y pestañas; cada fila con un «+» que la añade
+// con la cantidad de la última vez; al tocar la fila, su ficha con la cantidad
 function addSheet(meal) {
-  const ctx = { meal, time: S.date === todayISO() ? nowHM() : "", q: "" };
-  const sh = sheet("Añadir a " + MEALS.find((x) => x[0] === meal)[1].toLowerCase(), []);
-  const list = h("div");
-  const search = h("input", { class: "input lg", placeholder: "Buscar alimento o receta", autocomplete: "off" });
+  const ctx = { meal, time: S.date === todayISO() ? nowHM() : "", tab: S.addTab || "recientes" };
+  const sub = dateLabel(S.date, { weekday: "long", day: "numeric", month: "long" });
+  const sh = sheet("Añadir", [], null, { sub, key: "add" });
+  const mp = mealPill(ctx.meal), tp = timePill(ctx.time);
+  const keep = () => { ctx.meal = mp.value; ctx.time = tp.value || ""; };
+  mp.el.addEventListener("change", keep); tp.input.addEventListener("change", keep);
+  const list = h("div", { class: "n-pick" });
+  const search = h("input", { placeholder: "Buscar alimento o receta", autocomplete: "off", enterKeyHint: "search" });
+  const sbox = h("label", { class: "n-search-s" }, icon("search"), search);
+  const scan = h("button", { type: "button", class: "n-sq", title: "Escanear código de barras", "aria-label": "Escanear código de barras", onclick: () => scanBarcode(byCode) }, icon("barcode"));
+  const tabs = h("div", { class: "n-tabs" });
+  const foods = () => S.catalog.foods.filter((f) => !f.hidden && !f.deleted && f.reviewed);
+  const noSupp = (L) => L.filter((f) => !isSupp(f));  // los suplementos tienen su bloque en Hoy: solo salen al buscarlos
+  const tpls = () => S.catalog.templates.filter((t) => !t.hidden && !t.deleted && t.reviewed);
+  // Lo de la última vez (o su medida por defecto): lo que añade el «+»
+  const quick = (f) => {
+    const L = f.last && (f.units || []).find((u) => u.key === f.last.unit_key) ? f.last : null;
+    if (L) return { unit_key: L.unit_key, quantity: L.quantity };
+    const du = defUnit(f);
+    if (du && !["g", "ml"].includes(du.key)) return { unit_key: du.key, quantity: 1 };
+    return null;  // en gramos y sin historial: mejor elegir la cantidad
+  };
+  const qLabel = (f, q) => { const u = (f.units || []).find((x) => x.key === q.unit_key) || {};
+    return ["g", "ml"].includes(q.unit_key) ? `${fmt(q.quantity, 1)} ${q.unit_key}` : `${q.quantity !== 1 ? fmt(q.quantity, 1) + " × " : ""}${(u.label || "").replace(/^1\s+/, "")}`; };
+  const addQuick = async (f, q, ev) => {
+    ev.stopPropagation(); keep();
+    const r = await act(() => api("POST", "/api/entries", { date: S.date, food_id: f.id, meal: ctx.meal, time: ctx.time || null, ...q }));
+    if (r && r.id) toast(`${dname(f)} añadido`, { undo: () => act(() => api("DELETE", "/api/entries/" + r.id), "Quitado") });
+    else toast(`${dname(f)} añadido`);
+  };
+  const foodRow = (f) => {
+    const q = quick(f), u = q && (f.units || []).find((x) => x.key === q.unit_key);
+    const [b0, l0] = foodBasis(f), n = q && u ? scaleN(u.per, q.quantity) : b0;
+    const subTxt = q && u ? `${qLabel(f, q)} · ${v(n, "kcal")} kcal` : n ? `${l0.replace(/^1\s+/, "")} · ${v(n, "kcal")} kcal` : "Sin datos";
+    return h("div", { class: "n-row click", onclick: () => { keep(); pickFood(f); } },
+      withSeal(mono(f.name, f.category, f.image), f),
+      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, dname(f)), isEstQ(f.status) ? bEst() : null), h("span", { class: "s" }, subTxt)),
+      h("button", { type: "button", class: "n-plus", title: q ? `Añadir ${qLabel(f, q)}` : "Elegir cantidad", "aria-label": "Añadir",
+        onclick: (ev) => (q ? addQuick(f, q, ev) : (ev.stopPropagation(), keep(), pickFood(f))) }, icon("plus")));
+  };
+  const tplRow = (t) => {
+    const nS = t.servings > 1 ? t.servings : 1;
+    return h("div", { class: "n-row click", onclick: () => { keep(); pickTemplate(t); } },
+      mono(t.name, "comida", t.image),
+      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, t.name)), h("span", { class: "s" }, `Receta · ${t.items.length} alimentos` + (t.nutr && t.nutr.kcal != null ? ` · ${fmt(t.nutr.kcal / nS)} kcal${nS > 1 ? " la ración" : ""}` : ""))),
+      h("button", { type: "button", class: "n-plus", "aria-label": "Añadir", onclick: (ev) => { ev.stopPropagation(); keep(); pickTemplate(t); } }, icon("plus")));
+  };
+  const TABS = [["recientes", "Recientes"], ["recetas", "Recetas"], ["favoritos", "Favoritos"], ["todos", "Todos"]];
+  const drawTabs = () => tabs.replaceChildren(...TABS.map(([k, l]) => h("button", { type: "button", class: ctx.tab === k ? "on" : "", onclick: () => { ctx.tab = S.addTab = k; drawTabs(); drawList(); } }, l)));
+  const byName = (a, b) => dname(a).localeCompare(dname(b), "es");
   const drawList = () => {
-    const q = norm(search.value.trim());
-    const foods = S.catalog.foods.filter((f) => !f.hidden && !f.deleted && f.reviewed);
-    const tpls = S.catalog.templates.filter((t) => !t.hidden && !t.deleted && t.reviewed).sort((a, b) => (b.favorite - a.favorite) || a.name.localeCompare(b.name, "es"));
-    if (!foods.length && !tpls.length) { list.replaceChildren(h("div", { class: "card empty flat" }, h("h3", null, "Nada aceptado todavía"), h("p", { class: "muted" }, "Revisa y acepta productos en Comida para que aparezcan aquí."))); return; }
-    const secs = [];
+    const q = norm(search.value.trim()), F = foods(), T = tpls();
+    tabs.classList.toggle("hidden", !!q);
+    let rows;
     if (q) {
       const ws = q.split(/\s+/).filter(Boolean), has = (t) => ws.every((w) => t.includes(w));  // cada palabra, en cualquier orden
-      const ft = tpls.filter((t) => has(norm(t.name)));
-      const ff = foods.filter((f) => has(foodText(f)));
-      if (ft.length) secs.push(["Recetas", ft.map((t) => tplTile(t, () => pickTemplate(t)))]);
-      secs.push([ff.length ? "Alimentos" : "Sin resultados", ff.map((f) => foodTile(f, () => pickFood(f)))]);
+      const ft = T.filter((t) => has(norm(t.name))), ff = F.filter((f) => has(foodText(f)));
+      rows = [ft.length ? h("div", { class: "n-sec" }, "Recetas") : null, ...ft.map(tplRow),
+        ff.length ? h("div", { class: "n-sec" }, "Alimentos") : null, ...ff.map(foodRow),
+        h("div", { class: "n-none" }, h("span", null, ff.length || ft.length ? "¿No es ninguno?" : `Sin resultados para «${search.value.trim()}»`),
+          h("button", { type: "button", class: "n-lnk", onclick: () => estimateForm(search.value.trim()) }, icon("out"), "Comida fuera"),
+          h("button", { type: "button", class: "n-lnk", onclick: () => scanBarcode(byCode) }, icon("barcode"), "Escanear"))];
+    } else if (ctx.tab === "recetas") {
+      rows = T.sort((a, b) => (b.favorite - a.favorite) || a.name.localeCompare(b.name, "es")).map(tplRow);
+      if (!rows.length) rows = [h("div", { class: "n-none" }, "Aún no hay recetas")];
+    } else if (ctx.tab === "favoritos") {
+      rows = [...T.filter((t) => t.favorite).map(tplRow), ...F.filter((f) => f.favorite).sort(byName).map(foodRow)];
+      if (!rows.length) rows = [h("div", { class: "n-none" }, "Sin favoritos: márcalos con la estrella en su ficha")];
+    } else if (ctx.tab === "todos") {
+      rows = noSupp(F).sort(byName).map(foodRow);
     } else {
-      if (tpls.length) secs.push(["Recetas", tpls.map((t) => tplTile(t, () => pickTemplate(t)))]);
-      const freq = foods.filter((f) => f.uses_60d > 0).sort((a, b) => b.uses_60d - a.uses_60d).slice(0, 8);
-      if (freq.length) secs.push(["Frecuentes", freq.map((f) => foodTile(f, () => pickFood(f)))]);
-      const rest = foods.slice().sort((a, b) => (b.favorite - a.favorite) || dname(a).localeCompare(dname(b), "es"));
-      secs.push(["Todos", rest.map((f) => foodTile(f, () => pickFood(f)))]);
+      const rec = noSupp(F).filter((f) => f.uses_60d > 0).sort((a, b) => b.uses_60d - a.uses_60d).slice(0, 25);
+      rows = (rec.length ? rec : noSupp(F).sort(byName).slice(0, 25)).map(foodRow);
     }
-    list.replaceChildren(...secs.map(([t, tiles]) => [h("div", { class: "sec-t" }, t), h("div", { class: "tiles" }, tiles)]).flat());
+    list.replaceChildren(...rows.filter(Boolean));
   };
   search.addEventListener("input", drawList);
-  search.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { const first = list.querySelector(".tile"); if (first) first.click(); }
-  });
+  search.addEventListener("keydown", (e) => { if (e.key === "Enter") { const first = list.querySelector(".n-row"); if (first) first.click(); } });
+  // Código de barras: si ya lo tienes, a su ficha; si no, a crear el producto con lo de Open Food Facts
+  async function byCode(code) {
+    try {
+      const o = await api("GET", "/api/off?q=" + encodeURIComponent(code));
+      const mine = (o.existing || []).map((x) => foodById(x.id)).filter((f) => f && !f.deleted);
+      if (mine.length) return pickFood(mine[0]);
+      if (o.missing) return toast("Ese código no está en Open Food Facts (" + o.code + ")", { error: true });
+      foodEditor(null, { manual: true, off: o });
+    } catch (e) { toast(e.message, { error: true }); }
+  }
   const step1 = () => {
-    sh.set("Añadir a " + MEALS.find((x) => x[0] === ctx.meal)[1].toLowerCase(),
-      [h("div", { class: "search sticky" }, icon("search"), search),
-        h("div", { class: "quick-actions" },
-          h("button", { type: "button", class: "qa", onclick: () => estimateForm() }, icon("out"), "Comida fuera / estimación"),
-          h("button", { type: "button", class: "qa", onclick: () => foodEditor(null) }, icon("plus"), "Nuevo producto")),
-        list], null, { sub: dateLabel(S.date, { weekday: "long", day: "numeric", month: "long" }) });
-    drawList(); setTimeout(() => search.focus(), 30);
+    sh.set("Añadir", [whenPills(mp, tp), h("div", { class: "n-search" }, sbox, scan), tabs, list,
+      h("div", { class: "n-acts" }, h("button", { type: "button", class: "n-act", onclick: () => estimateForm("") }, icon("out"), "Comida fuera"),
+        h("button", { type: "button", class: "n-act", onclick: () => foodEditor(null) }, icon("plus"), "Nuevo producto"))], null, { sub });
+    drawTabs(); drawList();
+    if (matchMedia("(min-width: 641px)").matches) setTimeout(() => search.focus(), 30);
   };
   const pickFood = (f) => {
     const form = amountForm(f, { meal: ctx.meal, time: ctx.time });
-    sh.set("Añadir alimento", form.el, [h("span", { class: "grow" }), h("button", { class: "btn primary lg", onclick: submit }, "Añadir")], { back: step1 });
+    const btn = primaryBtn("Añadir", submit);
+    form.onTotal = (n) => { btn.textContent = n && n.kcal != null ? `Añadir · ${v(n, "kcal")} kcal` : "Añadir"; };
+    form.onTotal(form.total());
+    sh.set("Añadir alimento", form.el, [btn], { back: step1 });
     form.onEnter = submit;
     async function submit() {
       const d = form.value(); if (!d) return;
-      Object.assign(ctx, { meal: d.meal, time: d.time });
+      Object.assign(ctx, { meal: d.meal, time: d.time || "" });
       await act(() => api("POST", "/api/entries", { date: S.date, food_id: f.id, ...d }), `${dname(f)} añadido`);
       sh.close();
     }
   };
   const pickTemplate = (t) => {
-    // Las cantidades de la receta son para todas sus raciones; se elige cuántas raciones se come (escala todo) y,
-    // si hace falta, se cambia o se quita algún alimento solo esta vez
-    const nServ = t.servings > 1 ? t.servings : 1;
-    const rows = t.items.map((it) => ({ it, on: true, qty: it.quantity / nServ, inp: null }));
-    const food = (id) => foodById(id) || {};
-    const totalEl = h("div", { class: "mprev mprev1" });
-    const drawTotal = () => {
-      const parts = rows.filter((r) => r.on && r.qty > 0).map((r) => { const u = (food(r.it.food_id).units || []).find((x) => x.key === r.it.unit_key); return u ? scaleN(u.per, r.qty) : { kcal: null, protein_g: null, carbs_g: null, fat_g: null }; });
-      const n = sumN(parts);
-      totalEl.replaceChildren(h("div", { class: "mp2" }, h("b", { class: "num" }, v(n, "kcal")), h("span", null, " kcal")), chipsOf(n));
-    };
-    const fq = (x) => String(Math.round(x * 10) / 10).replace(".", ",");
-    const serv = h("input", { class: "input num sm", value: "1", inputMode: "decimal" });
-    serv.addEventListener("input", () => { const k = parseNum(serv.value); if (!(k > 0)) return; rows.forEach((r) => { r.qty = (r.it.quantity / nServ) * k; r.inp.value = fq(r.qty); }); drawTotal(); });
-    const meal = mealChips(t.meal || ctx.meal), timeIn = h("input", { class: "input", type: "time", value: ctx.time });
-    const tImg = t.image ? (/^(\/|data:|https?:)/.test(t.image) ? t.image : "/" + t.image) : null;
-    const list = h("div", { class: "tpl-list" }, rows.map((r) => {
-      const f = food(r.it.food_id); const u = (f.units || []).find((x) => x.key === r.it.unit_key) || { label: r.it.unit_key, key: r.it.unit_key };
-      r.inp = h("input", { class: "input num sm", value: fq(r.qty), inputMode: "decimal", oninput: (e) => { r.qty = parseNum(e.target.value); drawTotal(); } });
-      const row_ = h("label", { class: "tpl-row" });
-      const cb = h("input", { type: "checkbox", checked: true, onchange: (e) => { r.on = e.target.checked; row_.classList.toggle("off", !r.on); drawTotal(); } });
-      const ul = ["g", "ml"].includes(u.key) ? u.key : (u.label || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/^1\s+/, "");
-      row_.append(cb, mono(f.name || "?", f.category, f.image), h("div", { class: "nm" }, h("span", null, dname(f)), h("small", null, ul)), r.inp);
-      return row_;
-    }));
-    const body = [
-      h("div", { class: "food-head" }, tImg ? h("div", { class: "pframe sm" }, h("img", { src: tImg, alt: "" })) : mono(t.name, "habitual", null, true),
-        h("div", { class: "fh-t" }, h("div", { class: "fh-n" }, t.name), h("div", { class: "fh-s" }, `Receta · ${rows.length} alimentos` + (nServ > 1 ? ` · salen ${fmt(nServ, 1)} raciones` : "")))),
-      totalEl,
-      h("div", { class: "tpl-serv" }, h("span", null, "Raciones"), serv),
-      h("details", { class: "tpl-det" }, h("summary", null, `Alimentos (${rows.length})`), list),
-      whenRow(meal, timeIn),
-    ];
-    drawTotal();
-    sh.set("Añadir receta", body, [h("span", { class: "grow" }),
-      h("button", { class: "btn primary lg", onclick: async () => {
-        if (rows.some((r) => r.on && !(r.qty > 0))) return toast("Cantidad no válida", { error: true });
-        await act(() => api("POST", `/api/templates/${t.id}/apply`, { date: S.date, meal: meal.value, time: timeIn.value || null,
-          items: rows.map((r) => ({ id: r.it.id, quantity: r.qty, skip: !r.on })) }), `${t.name} añadida`);
-        sh.close();
-      } }, "Añadir")], { back: step1 });
+    const r = templateForm(t, { meal: t.meal && !ctx.meal ? t.meal : ctx.meal, time: ctx.time });
+    const btn = primaryBtn("Añadir", async () => {
+      const d = r.value(); if (!d) return;
+      await act(() => api("POST", `/api/templates/${t.id}/apply`, { date: S.date, ...d }), `${t.name} añadida`);
+      sh.close();
+    });
+    r.onTotal = (n) => { btn.textContent = n && n.kcal != null ? `Añadir · ${v(n, "kcal")} kcal` : "Añadir"; };
+    r.onTotal(r.total());
+    sh.set("Añadir receta", r.el, [btn], { back: step1 });
   };
-  const estimateForm = () => {
-    const f = estimateFields({ meal: ctx.meal, time: ctx.time });
-    sh.set("Comida fuera", f.el, [h("span", { class: "grow" }),
-      h("button", { class: "btn primary lg", onclick: async () => {
-        const d = f.value(); if (!d) return;
-        await act(() => api("POST", "/api/entries", { date: S.date, estimate: true, ...d }), "Estimación añadida"); sh.close();
-      } }, "Añadir")], { back: step1, sub: "Estimación" });
+  const estimateForm = (name) => {
+    const f = estimateFields({ meal: ctx.meal, time: ctx.time, name });
+    const btn = primaryBtn("Añadir", async () => {
+      const d = f.value(); if (!d) return;
+      await act(() => api("POST", "/api/entries", { date: S.date, estimate: true, ...d }), "Comida fuera añadida"); sh.close();
+    });
+    f.onTotal = (k) => { btn.textContent = k != null ? `Añadir · ${fmt(k)} kcal` : "Añadir"; };
+    sh.set("Comida fuera", f.el, [btn], { back: step1 });
   };
   step1();
+}
+
+// Receta al apuntarla: raciones (escala todo), lo que suma y, plegados, sus alimentos (cambiar la cantidad o quitar alguno solo esta vez)
+function templateForm(t, init) {
+  const nServ = t.servings > 1 ? t.servings : 1;
+  const rows = t.items.map((it) => ({ it, on: true, qty: it.quantity / nServ, inp: null }));
+  const food = (id) => foodById(id) || {};
+  const form = { onTotal: null };
+  const sumEl = h("div");
+  const total = () => sumN(rows.filter((r) => r.on && r.qty > 0).map((r) => { const u = (food(r.it.food_id).units || []).find((x) => x.key === r.it.unit_key); return u ? scaleN(u.per, r.qty) : { kcal: null, protein_g: null, carbs_g: null, fat_g: null }; }));
+  const draw = () => { const n = total(); sumEl.replaceChildren(kcalBig(n), macroTiles(n)); if (form.onTotal) form.onTotal(n); };
+  const fq = (x) => String(Math.round(x * 10) / 10).replace(".", ",");
+  const serv = h("input", { class: "num", value: "1", inputMode: "decimal", "aria-label": "Raciones" });
+  const setServ = () => { const k = parseNum(serv.value); if (!(k > 0)) return; rows.forEach((r) => { r.qty = (r.it.quantity / nServ) * k; r.inp.value = fq(r.qty); }); draw(); };
+  serv.addEventListener("input", setServ);
+  const stepServ = (d) => { const k = parseNum(serv.value) || 1; const n = Math.max(0.5, Math.round((k + d * (k < 1 || (d < 0 && k <= 1) ? 0.5 : 1)) * 2) / 2); serv.value = fq(n); setServ(); };
+  const meal = mealPill(init.meal), time = timePill(init.time);
+  const items = rows.map((r) => {
+    const f = food(r.it.food_id); const u = (f.units || []).find((x) => x.key === r.it.unit_key) || { label: r.it.unit_key, key: r.it.unit_key };
+    r.inp = h("input", { class: "input num sm", value: fq(r.qty), inputMode: "decimal", oninput: (e) => { r.qty = parseNum(e.target.value); draw(); } });
+    const row_ = h("label", { class: "n-row sm ing" });
+    const cb = h("input", { type: "checkbox", checked: true, onchange: (e) => { r.on = e.target.checked; row_.classList.toggle("off", !r.on); draw(); } });
+    const ul = ["g", "ml"].includes(u.key) ? u.key : (u.label || "").replace(/\s*\([^)]*\)\s*$/, "").replace(/^1\s+/, "");
+    row_.append(cb, withSeal(mono(f.name || "?", f.category, f.image), f), h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, dname(f))), h("span", { class: "s" }, ul)), r.inp);
+    return row_;
+  });
+  const fold = h("details", { class: "n-fold" }, h("summary", null, h("b", null, `Alimentos (${rows.length})`),
+    h("span", null, rows.map((r) => dname(food(r.it.food_id))).join(", ")), icon("chev")), h("div", { class: "n-fold-b" }, items));
+  form.el = h("div", null,
+    nHead(mono(t.name, "habitual", t.image, true), t.name,
+      `Receta · ${nServ > 1 ? `salen ${fmt(nServ, 1)} raciones` : "1 ración"}`),
+    h("div", { class: "n-amt" }, stepperEl(serv, stepServ), h("div", { class: "n-unit static" }, h("span", null, "ración", nServ > 1 ? h("small", null, ` · de ${fmt(nServ, 1)}`) : null))),
+    sumEl, fold, whenPills(meal, time));
+  form.total = total;
+  form.value = () => {
+    if (rows.some((r) => r.on && !(r.qty > 0))) { toast("Cantidad no válida", { error: true }); return null; }
+    return { meal: meal.value, time: time.value, items: rows.map((r) => ({ id: r.it.id, quantity: r.qty, skip: !r.on })) };
+  };
+  draw();
+  return form;
 }
 
 function mealSelect(val) {
@@ -1600,13 +1707,8 @@ function amountForm(food, init) {
     if (du) { unit = du.key; qty = ["g", "ml"].includes(du.key) ? null : 1; }
     else { const g = units.find((u) => u.key === "g" || u.key === "ml") || units[0]; unit = g ? g.key : null; qty = g && ["g", "ml"].includes(g.key) ? null : 1; }
   }
-  // Raciones por unidad («1 barrita (23 g)»): si solo hay una, el chip dice «unidades» y abajo se explica cuánto es una
-  const UNIT_RX = /^1\s+([^()]+?)\s*\(([^)]+)\)$/;
-  const perUnit = units.filter((u) => u.key.startsWith("p:") && UNIT_RX.test(u.label));
-  // cada medida con su nombre corto («lata», «cucharada»); los gramos, «gramos»
   const uLabel = (u) => ({ g: "gramos", ml: "ml", rac: "raciones", total: "receta entera", x: "ración" })[u.key] || u.label.replace(/\s*\([^)]*\)\s*$/, "").replace(/^1\s+/, "");
-  const uHint = (u) => { const m = perUnit.length === 1 && perUnit[0] === u && u.label.match(UNIT_RX); return m ? `1 unidad = 1 ${m[1]} (${m[2]})` : null; };
-  const qIn = h("input", { class: "qty-in num", value: String(qty ?? "").replace(".", ","), inputMode: "decimal", "aria-label": "Cantidad" });
+  const qIn = h("input", { class: "num", value: String(qty ?? "").replace(".", ","), inputMode: "decimal", "aria-label": "Cantidad" });
   const isMass = () => ["g", "ml"].includes(unit);
   const stepBy = (dir) => {
     const q = parseNum(qIn.value) || 0, st = isMass() ? (q >= 100 ? 10 : 5) : (q < 1 || (dir < 0 && q <= 1) ? 0.5 : 1);
@@ -1615,102 +1717,106 @@ function amountForm(food, init) {
   };
   // La medida en un desplegable (en el móvil, el selector del sistema): «Media tortilla · 300 g», «gramos»…
   const uOpt = (u) => uLabel(u) + (u.amount && ["g", "ml"].includes(u.unit) && !["g", "ml"].includes(u.key) ? ` · ${fmt(u.amount)} ${u.unit}` : "");
-  const uSel = h("select", { class: "unit-sel", "aria-label": "Medida" }, units.map((u) => h("option", { value: u.key, selected: u.key === unit }, uOpt(u))));
+  const uSel = h("select", { "aria-label": "Medida" }, units.map((u) => h("option", { value: u.key, selected: u.key === unit }, uOpt(u))));
   uSel.addEventListener("change", () => {
     const was = isMass(); unit = uSel.value;
     if (was && !isMass()) qIn.value = "1";
     if (!was && isMass()) { qIn.value = ""; setTimeout(() => qIn.focus(), 30); }
     draw();
   });
-  const unitsEl = h("label", { class: "unit-pick" + (units.length < 2 ? " one" : "") }, uSel, units.length > 1 ? icon("chev") : null);
-  const drawUnits = () => { uSel.value = unit; };
-  const meal = mealChips(init.meal), timeIn = h("input", { class: "input", type: "time", value: init.time || "" });
-  const prev = h("div", { class: "mprev mprev1" }), note = h("div", { class: "note" });
+  const unitsEl = h("label", { class: "n-unit" + (units.length < 2 ? " one" : "") }, uSel, units.length > 1 ? icon("chev") : null);
+  const meal = mealPill(init.meal), time = timePill(init.time);
+  const sumEl = h("div"), note = h("div", { class: "note warn hidden" });
   let qtyEst = !!init.qty_est;
-  const noteIn = null;  // sin nota: el nombre y la cantidad lo dicen todo (las de antes se ven en la ficha de la entrada)
-  const qeBtn = h("button", { type: "button", class: "qe-btn" + (qtyEst ? " on" : ""), title: "Márcalo si no lo has pesado ni contado", onclick: () => { qtyEst = !qtyEst; qeBtn.classList.toggle("on", qtyEst); draw(); } },
-    h("i", { class: "qe-box" }, icon("check")), "Cantidad a ojo (sin pesar)");
+  const qeBtn = h("button", { type: "button", class: "n-tg" + (qtyEst ? " on" : ""), "data-tip": EYE_TIP, onclick: () => { qtyEst = !qtyEst; qeBtn.classList.toggle("on", qtyEst); } },
+    h("i", { html: EYE_SVG }), "A ojo");
+  const form = { onEnter: null, onTotal: null };
+  const cur = () => { const u = units.find((x) => x.key === unit), q = parseNum(qIn.value); return u && q > 0 ? scaleN(u.per, q) : { kcal: null, protein_g: null, carbs_g: null, fat_g: null, missing: [] }; };
   const draw = () => {
-    const u = units.find((x) => x.key === unit), q = parseNum(qIn.value);
+    const u = units.find((x) => x.key === unit), q = parseNum(qIn.value), n = cur();
     qeBtn.classList.toggle("hidden", !isMass() && !init.qty_est);  // «a ojo» al escribir los gramos (o si ya estaba marcado, para poder quitarlo)
-    const n = u && q > 0 ? scaleN(u.per, q) : { kcal: null, protein_g: null, carbs_g: null, fat_g: null, missing: [] };
-    // Lo que suma: las kcal y los macros en una línea (y cuánto es, si es una medida: «2 × lata = 660 ml»)
-    const w = u && u.amount && ["g", "ml"].includes(u.unit) && q > 0 && !isMass() ? ` · ${fmt(u.amount * q)} ${u.unit}` : "";
-    prev.replaceChildren(h("div", { class: "mp2" }, h("b", { class: "num" }, v(n, "kcal")), h("span", null, " kcal" + w)), chipsOf(n));
-    if (!u) { note.textContent = "Este alimento no tiene unidades registrables."; note.className = "note warn"; return; }
-    const miss = u.per.missing || [];
-    // abajo solo lo que hay que saber: valores a ojo o que faltan
-    const warn = miss.length || ["estimacion", "provisional", "pendiente"].includes(u.quality);
-    note.className = "note warn" + (warn ? "" : " hidden");
-    const vq = ["estimacion", "provisional", "pendiente"].includes(u.quality) ? "Valores a ojo (no son de la etiqueta)" : "Valores de " + (u.quality === "etiqueta" ? "la etiqueta" : "tu histórico");
-    note.textContent = [vq,  miss.length === 4 ? "sin datos: se registra como pendiente (no cuenta como 0)" : miss.length ? "macros incompletos: no se suman como 0" : null].filter(Boolean).join(" · ");
+    const w = u && u.amount && ["g", "ml"].includes(u.unit) && q > 0 && !isMass() ? h("span", { class: "n-rng" }, `${fmt(u.amount * q)} ${u.unit}`) : null;
+    sumEl.replaceChildren(kcalBig(n, w), macroTiles(n));
+    const miss = u ? (u.per.missing || []) : [];
+    note.classList.toggle("hidden", !miss.length && !!u);
+    note.textContent = !u ? "Este alimento no tiene unidades registrables." : miss.length === 4 ? "Sin datos nutricionales: se apunta como pendiente (no cuenta como 0)" : "Faltan macros: no se suman como 0";
+    if (form.onTotal) form.onTotal(n);
   };
   qIn.addEventListener("input", draw);
-  const form = { onEnter: null };
   qIn.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && form.onEnter) form.onEnter();
     if (e.key === "ArrowUp") { e.preventDefault(); stepBy(1); }
     if (e.key === "ArrowDown") { e.preventDefault(); stepBy(-1); }
   });
-  drawUnits(); draw();
-  form.el = h("div", null,
-    h("div", { class: "food-head" }, food.image === PH_LOADING ? h("div", { class: "pframe sm none" }, phLoading(true)) : food.image ? h("div", { class: "pframe sm" }, h("img", { src: /^(\/|data:|https?:)/.test(food.image) ? food.image : "/" + food.image, alt: "" })) : mono(food.name, food.kind === "receta" ? "receta" : food.category, null, true),
-      h("div", { class: "fh-t" }, h("div", { class: "fh-n" }, food.name), h("div", { class: "fh-s" }, foodSub(food)))),
-    h("div", { class: "qty" },
-      h("div", { class: "stepper" }, h("button", { type: "button", onclick: () => stepBy(-1), "aria-label": "Menos" }, icon("minus")), qIn,
-        h("button", { type: "button", onclick: () => stepBy(1), "aria-label": "Más" }, icon("plus"))),
-      unitsEl),
-    prev, note,
-    whenRow(meal, timeIn), noteIn ? field("Nota", noteIn) : null, qeBtn);
+  const [b0, l0] = foodBasis(food);
+  const sub = [food.brand ? brandShortOf(food) : null, b0 ? `${l0}: ${v(b0, "kcal")} kcal` : null].filter(Boolean).join(" · ");
+  const badge = isEstQ(food.status) && !isSupp(food) ? bEst(true) : isLbl(food) ? lblSeal(true) : null;
+  const ph = food.image === PH_LOADING ? h("div", { class: "mono lg" }, phLoading(true)) : withSeal(mono(food.name, food.kind === "receta" ? "receta" : food.category, food.image, true), food);
+  form.el = h("div", null, nHead(ph, dname(food), sub, badge),
+    h("div", { class: "n-amt" }, stepperEl(qIn, stepBy), unitsEl),
+    sumEl, note, whenPills(meal, time, qeBtn));
+  form.total = cur;
   form.value = () => {
     const q = parseNum(qIn.value);
     if (!(q > 0)) { toast(qIn.value.trim() ? "Cantidad no válida" : "Pon la cantidad", { error: true }); qIn.focus(); return null; }
-    return { quantity: q, unit_key: unit, meal: meal.value, time: timeIn.value || null, qty_est: (isMass() || init.qty_est) && qtyEst, ...(noteIn ? { note: noteIn.value.trim() || null } : {}) };
+    return { quantity: q, unit_key: unit, meal: meal.value, time: time.value, qty_est: (isMass() || init.qty_est) && qtyEst };
   };
-  setTimeout(() => { qIn.focus(); qIn.select(); }, 60);
+  draw();
+  setTimeout(() => { if (matchMedia("(min-width: 641px)").matches || !qIn.value) { qIn.focus(); qIn.select(); } }, 60);
   return form;
 }
+const brandShortOf = (f) => (f.display && f.display !== f.name ? null : f.brand);
 
+// Comida fuera (un plato o una bebida estimados): qué es, cuánto, kcal y macros; el rango y los detalles, plegados
 function estimateFields(init) {
-  const name = h("input", { class: "input", placeholder: "Ej.: Ensaladilla rusa", value: init.name || "" });
-  const qty = h("input", { class: "input", placeholder: "Ej.: 2 cañas", value: init.unit_label && init.unit_label !== "ración estimada" ? init.unit_label : "" });
+  const name = h("input", { class: "input", placeholder: "Ej.: ensaladilla rusa", value: init.name || "" });
+  const qty = h("input", { class: "input", placeholder: "Ej.: media ración", value: init.unit_label && init.unit_label !== "ración estimada" ? init.unit_label : "" });
   const num = (k, ph) => h("input", { class: "input num", inputMode: "decimal", placeholder: ph || "?", value: init[k] == null ? "" : String(init[k]).replace(".", ",") });
-  const kc = num("kcal"), p = num("protein_g"), c = num("carbs_g"), g = num("fat_g"), mn = num("kcal_min", "mín."), mx = num("kcal_max", "máx.");
-  const nota = h("input", { class: "input", placeholder: "Detalles: ingredientes, sitio, aceite…", value: init.note || "" });
-  const meal = mealChips(init.meal), timeIn = h("input", { class: "input", type: "time", value: init.time || "" });
-  const el = h("div", null,
-    h("div", { class: "grid2" }, field("Qué es (un plato o bebida)", name), field("Cantidad", qty)),
-    h("div", { class: "grid4 gap-top" }, field("kcal", kc), field("Proteína", p), field("Carbos", c), field("Grasas", g)),
-    h("div", { class: "gap-top" }, field("Detalles", nota)),
-    whenRow(meal, timeIn),
-    h("details", { class: "fe-more" }, h("summary", null, "Rango de kcal", h("span", { class: "faint" }, " · opcional")), h("div", { class: "row" }, mn, h("span", { class: "faint" }, "–"), mx)),
-    h("div", { class: "note" }, "Lo que no sepas, déjalo vacío (no cuenta como 0)."));
-  setTimeout(() => name.focus(), 60);
-  return { el, value: () => {
+  const kc = num("kcal"), p = num("protein_g", "g"), c = num("carbs_g", "g"), g = num("fat_g", "g"), mn = num("kcal_min", "kcal"), mx = num("kcal_max", "kcal");
+  const nota = h("input", { class: "input", placeholder: "Ingredientes, sitio, aceite…", value: init.note || "" });
+  const meal = mealPill(init.meal), time = timePill(init.time);
+  const open = init.kcal_min != null || init.kcal_max != null || !!init.note;
+  const more = h("div", { class: "n-morebox" + (open ? "" : " hidden") },
+    h("div", { class: "n-grid2" }, field("Mínimo", mn), field("Máximo", mx)), field("Detalles", nota));
+  const moreBtn = h("button", { type: "button", class: "n-more" + (open ? " hidden" : ""), onclick: () => { more.classList.remove("hidden"); moreBtn.classList.add("hidden"); mn.focus(); } }, icon("plus"), "Rango y detalles");
+  const f = { onTotal: null };
+  kc.addEventListener("input", () => f.onTotal && f.onTotal(parseNum(kc.value) > 0 ? parseNum(kc.value) : null));
+  f.el = h("div", { class: "n-est" },
+    h("div", { class: "n-grid2" }, field("Qué es", name), field("Cantidad", qty)),
+    h("div", { class: "n-grid4" }, h("div", { class: "field big" }, h("label", { class: "f" }, "kcal"), kc), field("Proteína", p), field("Carbos", c), field("Grasas", g)),
+    moreBtn, more, whenPills(meal, time));
+  setTimeout(() => (init.name ? kc : name).focus(), 60);
+  f.value = () => {
     const vals = { kcal: parseNum(kc.value), protein_g: parseNum(p.value), carbs_g: parseNum(c.value), fat_g: parseNum(g.value), kcal_min: parseNum(mn.value), kcal_max: parseNum(mx.value) };
-    if (!name.value.trim()) { toast("Describe la comida", { error: true }); return null; }
+    if (!name.value.trim()) { toast("Pon qué es", { error: true }); name.focus(); return null; }
     if (Object.values(vals).some(Number.isNaN)) { toast("Hay un número no válido", { error: true }); return null; }
-    return { name: name.value.trim(), unit_label: qty.value.trim() || null, ...vals, note: nota.value || null, meal: meal.value, time: timeIn.value || null };
-  } };
+    return { name: name.value.trim(), unit_label: qty.value.trim() || null, ...vals, note: nota.value.trim() || null, meal: meal.value, time: time.value };
+  };
+  return f;
 }
 
-// Día cerrado: la entrada se puede ver entera, pero no cambiar
+// Ficha de una comida apuntada para leer (día cerrado, o una comida fuera): foto, kcal, macros y los datos; «Editar» si se puede
+function entryView(e, footer) {
+  const fo = foodById(e.food_id) || {}, est = e.kind === "estimacion";
+  const qty = est && e.unit_label === "ración estimada" ? null : e.unit_label;
+  const range = est && e.kcal_min != null && e.kcal_max != null && e.kcal_max > e.kcal_min;
+  const pos = range && e.kcal != null ? Math.max(0, Math.min(100, (100 * (e.kcal - e.kcal_min)) / (e.kcal_max - e.kcal_min))) : null;
+  const row = (l, val) => val == null || val === "" ? null : h("div", { class: "n-kv" }, h("span", null, l), h("b", null, val));
+  const badge = est || isEstQ(e.quality) ? bEst(true) : isLbl(fo) ? lblSeal(true) : null;
+  return [
+    nHead(entryPhoto(e, fo, true), fo.id && e.name === fo.name ? dname(fo) : e.name,
+      [qty, (MEALS.find((m) => m[0] === e.meal) || [0, e.meal])[1] + (e.time ? ", " + e.time : "")].filter(Boolean).join(" · "), badge),
+    kcalBig(e, range ? h("span", { class: "n-rng" }, `entre ${fmt(e.kcal_min)} y ${fmt(e.kcal_max)}`) : null),
+    range ? h("div", { class: "n-range" }, h("u", { style: { left: `calc(${pos}% - 1.5px)` } })) : null,
+    macroTiles(e),
+    e.note ? h("div", { class: "n-det" }, e.note) : null,
+    !est ? h("div", { class: "n-kvs" }, row("Cantidad", qty), e.qty_est ? row("Cantidad a ojo", "Sí") : null,
+      row("Valores", isEstQ(e.quality) ? "Estimados" : e.quality === "etiqueta" ? "De la etiqueta" : QUAL[e.quality] || e.quality)) : null,
+    footer || null];
+}
 function entryInfo(e) {
-  const fo = foodById(e.food_id) || {};
-  const est = e.kind === "estimacion";
-  const row = (l, val) => val == null || val === "" ? null : h("div", { class: "ei-r" }, h("span", null, l), h("b", null, val));
-  sheet(fo.id && e.name === fo.name ? dname(fo) : e.name, [
-    h("div", { class: "ei-top" }, mono(e.name, fo.category, fo.image, true),
-      h("div", { class: "grow" }, h("div", { class: "ei-k num" }, v(e, "kcal"), h("small", null, " kcal")), chipsOf(e),
-        est && e.kcal_min != null ? h("div", { class: "faint sm" }, `entre ${fmt(e.kcal_min)} y ${fmt(e.kcal_max)} kcal`) : null)),
-    e.note ? h("div", { class: "ei-note" }, e.note) : null,
-    h("div", { class: "ei-l" },
-      row("Cantidad", est && e.unit_label === "ración estimada" ? null : e.unit_label),
-      row("Comida", (MEALS.find((m) => m[0] === e.meal) || [0, e.meal])[1]), row("Hora", e.time),
-      row("Tipo", est ? "Comida fuera (estimación)" : e.template_id ? "De una receta" : fo.kind === "receta" ? "Receta" : "Producto"),
-      row("Valores", est ? "a ojo" : QUAL[e.quality] || e.quality)),
-    h("div", { class: "note" }, icon("lock"), " Día cerrado: para cambiar algo, reábrelo.")],
-    null, { big: true, sub: dateLabel(e.date, { weekday: "long", day: "numeric", month: "long" }) });
+  sheet("Comida", [...entryView(e), h("div", { class: "note" }, icon("lock"), " Día cerrado: para cambiar algo, reábrelo.")],
+    null, { sub: dateLabel(e.date, { weekday: "long", day: "numeric", month: "long" }), key: "entry" });
 }
 const chipsOf = (n) => h("div", { class: "mchips num" }, h("i", { class: "p" }, v(n, "protein_g")), h("i", { class: "c" }, v(n, "carbs_g")), h("i", { class: "g" }, v(n, "fat_g")));
 function entrySheet(e) {
@@ -1721,17 +1827,29 @@ function entrySheet(e) {
   };
   let sh;
   if (e.kind === "estimacion") {
-    const f = estimateFields({ ...e });
-    sh = sheet("Editar estimación", f.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }),
-      h("button", { class: "btn primary lg", onclick: async () => { const d = f.value(); if (!d) return; await act(() => api("PUT", "/api/entries/" + e.id, d), "Guardado"); sh.close(); } }, "Guardar")]);
+    // Primero la ficha (como se lee); «Editar» la convierte en el formulario
+    const edit = () => {
+      const f = estimateFields({ ...e });
+      const btn = primaryBtn("Guardar", async () => { const d = f.value(); if (!d) return; await act(() => api("PUT", "/api/entries/" + e.id, d), "Guardado"); sh.close(); });
+      sh.set("Editar comida fuera", f.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }), btn], { back: view });
+    };
+    const view = () => sh.set("Comida fuera", entryView(e), [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }),
+      h("button", { class: "btn lg", onclick: edit }, icon("edit"), "Editar")], { back: null });
+    sh = sheet("Comida fuera", [], null, { key: "entry" });
+    view();
     return;
   }
   const food = foodById(e.food_id);
   if (!food) { toast("Alimento no disponible", { error: true }); return; }
-  const form = amountForm(food, { unit_key: e.unit_key, quantity: e.quantity, meal: e.meal, time: e.time, qty_est: e.qty_est, note: e.note, editing: true });
+  const form = amountForm(food, { unit_key: e.unit_key, quantity: e.quantity, meal: e.meal, time: e.time, qty_est: e.qty_est, editing: true });
   const save = async () => { const d = form.value(); if (!d) return; await act(() => api("PUT", "/api/entries/" + e.id, d), "Guardado"); sh.close(); };
+  const btn = primaryBtn("Guardar", save);
+  form.onTotal = (n) => { btn.textContent = n && n.kcal != null ? `Guardar · ${v(n, "kcal")} kcal` : "Guardar"; };
+  form.onTotal(form.total());
   form.onEnter = save;
-  sh = sheet("Editar", form.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }), h("button", { class: "btn primary lg", onclick: save }, "Guardar")], { sub: e.unit_label });
+  sh = sheet("Editar", form.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }), btn], { key: "entry" });
+  // Las notas de antes no se editan, pero se ven
+  if (e.note) form.el.append(h("div", { class: "n-det" }, e.note));
 }
 
 // ------------------------------------------------------------- actividad
@@ -2213,9 +2331,10 @@ function foodEditor(f, opt = {}) {
   };
   // Solo si aún no viene de Open Food Facts (al completarlo, desaparece)
   // Solo si los valores son estimados (elegido en «Valores», aunque aún no se haya guardado)
-  completeBtn = !isNew && !/suplement/i.test(f.category || "") ? h("button", { type: "button", class: "off-cta", onclick: () => {
-    const m = sheet("Completar producto", offChooser((o) => { m.close(); applyOff(o); }, false, null, f.id), null, { sub: "Con el código de barras o el enlace de Open Food Facts: valores, ración y foto" });
-  } }, h("span", { class: "off-ic" }, icon("barcode")), h("span", null, h("b", null, "Completar con código de barras"), h("small", null, "Valores, ración y foto de Open Food Facts")), h("span", { class: "chev" }, icon("right"))) : null;
+  // En un producto nuevo es la forma rápida de crearlo (escanear y listo); en uno ya creado, de completarlo
+  completeBtn = !opt.supp && !/suplement/i.test(f.category || "") ? h("button", { type: "button", class: "off-cta", onclick: () => {
+    const m = sheet(isNew ? "Escanear código de barras" : "Completar producto", offChooser((o) => { m.close(); applyOff(o); }, false, null, f.id), null, { sub: "Con el código de barras o el enlace de Open Food Facts: valores, ración y foto" });
+  } }, h("span", { class: "off-ic" }, icon("barcode")), h("span", null, h("b", null, isNew ? "Escanear código de barras" : "Completar con código de barras"), h("small", null, isNew ? "Rellena nombre, valores, medidas y foto" : "Valores, ración y foto de Open Food Facts")), h("span", { class: "chev" }, icon("right"))) : null;
   // Sale mientras no esté marcado «De Open Food Facts» (aparece o se va al momento, sin guardar)
   if (completeBtn) { const showCta = () => completeBtn.classList.toggle("hidden", srcSel.value === "off"); srcSel.addEventListener("change", showCta); showCta(); }
   // Suplementos: «Cuándo se toma» (sale si la categoría es Suplemento)
@@ -2228,11 +2347,10 @@ function foodEditor(f, opt = {}) {
   // Lo importante a la vista (foto, nombre, valores y medidas); lo demás, en «Más datos»
   const more = h("details", { class: "fe-more" }, h("summary", null, "Más"),
     h("div", { class: "grid2" }, field("Marca", brand), field("Categoría", cat)),
-    h("div", { class: "gap-top" }, field("Valores", srcSeg)),
     h("div", { class: "gap-top" }, field("Descripción", notes)), orig);
   const body = [dl, completeBtn, offNote,
     edHead(name, photoBox),
-    mx.el, sched.el, more];
+    mx.el, h("div", { class: "gap-top src-field" }, field("Origen de los valores", srcSeg)), sched.el, more];
   const save = async (accept) => {
     const md = mx.data(status.value);
     if (md.error) return toast(md.error, { error: true });
@@ -2255,7 +2373,7 @@ function foodEditor(f, opt = {}) {
   };
   const fullOpts = { wide: true, sub: reviewSub(isNew, f) };
   const formFoot = () => [h("span", { class: "grow" }), ...saveButtons(isNew, f, save)];
-  if (isNew && !opt.supp && !opt.manual) {
+  if (false) {  // antes: un paso previo solo para el código de barras (ahora el escáner va arriba del formulario)
     // Nuevo producto: primero el código de barras (cámara, código o enlace); a mano, con un botón
     const sh = sheet("Nuevo producto", [offChooser((o) => { sh.close(); foodEditor(null, { ...opt, manual: true, off: o }); }, true, () => { sh.close(); foodEditor(null, { ...opt, manual: true }); })],
       [h("span", { class: "grow" }), h("button", { class: "btn", onclick: () => { sh.close(); foodEditor(null, { ...opt, manual: true }); } }, "Rellenar a mano")],
@@ -2263,7 +2381,6 @@ function foodEditor(f, opt = {}) {
     return;
   }
   const sh = sheet(isNew ? "Nuevo producto" : f.name, body, [
-    isNew && !opt.supp && opt.manual ? h("button", { class: "btn ghost", onclick: () => { sh.close(); foodEditor(null, { ...opt, manual: false, off: null }); } }, icon("barcode"), "Usar código de barras") : null,
     !isNew ? h("button", { class: "btn ghost danger", onclick: () => deleteFoodSheet(f, () => sh.close()) }, "Eliminar") : null,
     h("span", { class: "grow" }), ...saveButtons(isNew, f, save)], { wide: true, guard: true, sub: reviewSub(isNew, f),
     titleExtra: isNew ? null : favButton(!!f.favorite, async (nv) => { await act(() => api("POST", `/api/foods/${f.id}/favorite`, { value: nv })); f.favorite = nv ? 1 : 0; }, "Quitar de favoritos", "Favorito: sale antes al buscar") });
