@@ -89,6 +89,8 @@ def _hevy_loop():
         time.sleep(20 * 60)
 
 
+COPIAS_DIAGNOSTICO = "2026-12-06"
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Salud/1.0"
 
@@ -244,6 +246,9 @@ class Handler(BaseHTTPRequestHandler):
                     until = (_dt.date.today() + _dt.timedelta(days=7)).isoformat()
                     core.set_setting(conn, "movil_copias_hasta", until, "movil")
             keep = today <= until
+        # Diagnóstico (7 días): copia de todos los envíos de los móviles, para ver qué escribe cada reloj antes de cerrar el modelo
+        if _t.strftime("%Y-%m-%d") <= COPIAS_DIAGNOSTICO:
+            keep = True
         try:  # copia de cada envío: el último siempre; todos los que no son de HC Webhook (para el traductor del iPhone)
             if hc and not keep:
                 with open(os.path.join(udir, "ultimo_movil.json"), "w", encoding="utf-8") as f:
