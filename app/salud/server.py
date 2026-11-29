@@ -13,7 +13,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
-from . import auth, core, mcp
+from . import api, auth, core, mcp
 from .api import ApiError, dispatch
 from .db import APP_DIR, DEFAULT_DB, connect, now_local
 from .importer import init_db
@@ -87,6 +87,23 @@ def _hevy_loop():
             except Exception as e:
                 print("Hevy %s: %s" % (who, e), flush=True)
         time.sleep(20 * 60)
+
+
+def _push_loop():
+    """Cada minuto, para cada persona con avisos activados: lo que toque avisar en ese momento (ver push.due)."""
+    import time
+    from . import push
+    from .db import now_local
+    time.sleep(20)
+    while True:
+        for u in auth.list_users(MULTI):
+            try:
+                conn, lock = user_ctx(u)
+                with lock:
+                    push.tick(MULTI, conn, now_local())
+            except Exception as e:
+                print("Avisos %s: %s" % (u, e), flush=True)
+        time.sleep(60)
 
 
 COPIAS_DIAGNOSTICO = "2026-12-06"
@@ -824,6 +841,8 @@ def main(argv=None):
         print("Salud (servidor) en http://%s:%d · cuentas: %s" % (a.host, a.port, ", ".join(users)), flush=True)
         srv = ThreadingHTTPServer((a.host, a.port), Handler)
         threading.Thread(target=_hevy_loop, daemon=True).start()
+        api.PUSH_DIR = MULTI
+        threading.Thread(target=_push_loop, daemon=True).start()
         try:
             srv.serve_forever()
         except KeyboardInterrupt:

@@ -7,7 +7,7 @@ La app «Conduit Health Sync» manda lotes así (JSON):
                              "quantity": {"value", "unit"}  |  "workout": {"activityType", "durationSeconds", "totalEnergyKcal", "brandName"}}]}]}
 Se traduce a lo que ya entiende `core.ingest_health` (pasos por tramos, medidas de la báscula y sesiones de ejercicio),
 así a la web le da igual de qué móvil venga. Los pasos van con su origen (iPhone, Apple Watch, pulsera de Zepp…):
-cada uno cuenta los mismos pasos, así que por cada hora se usa el que más tenga (no la suma). Pulsaciones, sueño,
+cada uno cuenta los mismos pasos, así que por cada hora manda el reloj o la pulsera y el iPhone solo si no hay (nunca la suma). Pulsaciones, sueño,
 energía, distancia, SpO2, HRV… pasan como métricas.
 """
 from __future__ import annotations
@@ -69,7 +69,7 @@ def to_hc(payload, since=None):
                 # Solo los que cuenta el propio iPhone (o el reloj): otras apps que escriben pasos los duplicarían
                 try:
                     out["steps"].append({"start_time": _iso(start), "end_time": _iso(end), "count": int(round(float(q["value"]))),
-                                         "origin": _origin(src)})
+                                         "origin": _origin(src), "phone": _is_phone(src)})
                 except (KeyError, ValueError, TypeError):
                     pass
             elif BODY.get(t):
@@ -106,6 +106,11 @@ def _cat(s):
         return int(v)
     except (TypeError, ValueError):
         return v
+
+
+def _is_phone(src):
+    """El propio iPhone (no el reloj ni otra app): sus pasos solo cuentan en las horas sin pasos del reloj."""
+    return str(src.get("productType") or "").lower().startswith("iphone")
 
 
 def _origin(src):

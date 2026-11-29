@@ -1537,7 +1537,8 @@ function workoutSheet(id) { return onceOpen("wk:" + id, () => workoutSheet_(id))
 async function workoutSheet_(id) {
   const sh = sheet("Entreno", h("div", { class: "muted" }, "Cargando…"), null, { wide: true });
   let w;
-  try { [w] = await Promise.all([api("GET", "/api/workouts/" + id), ensureTrainingMeta()]); } catch (e) { toast(e.message, { error: true }); sh.close(); return; }
+  let hr = null;
+  try { [w, , hr] = await Promise.all([api("GET", "/api/workouts/" + id), ensureTrainingMeta(), api("GET", "/api/workouts/" + id + "/hr").catch(() => null)]); } catch (e) { toast(e.message, { error: true }); sh.close(); return; }
   // Cada ejercicio como tarjeta: series en filas sencillas (sin «anterior»)
   if (!S.tStats && S.training && S.training.workouts && S.training.workouts.length) S.tStats = Object.assign(trainingStats(S.training.workouts, S.bw), { _src: S.training.workouts, _bw: S.weights, _set: S.exSet });
   const wUps = w.ups || [];
@@ -1585,7 +1586,7 @@ async function workoutSheet_(id) {
       h("div", null, h("span", null, "Volumen"), h("b", null, fmt(w.volume_kg) + " kg")),
       h("div", null, h("span", null, "Series"), h("b", null, String(w.sets_count))),
       h("div", null, h("span", null, "Ejercicios"), h("b", null, String(w.exercises.length)))),
-
+    hr && hr.media ? wkHrBlock(w, hr) : null,
     ...exBlocks,
     h("div", { class: "note wk-orig" }, h("span", { class: "grow" }, `Origen: ${w.source}` + (w.volume_source === "hevy" ? " · volumen tomado de Hevy" : " · volumen como en Hevy: kg × reps (kg × metros con distancia), con los calentamientos")),
       h("button", { class: "lnk-del", title: "Solo para duplicados o errores: en Hevy no se borra", onclick: (e) => confirmDel(e, async () => { await act(() => api("DELETE", "/api/workouts/" + w.id), "Entreno eliminado"); sh.close(); }) }, "Eliminar")),
@@ -1594,6 +1595,48 @@ async function workoutSheet_(id) {
     return on ? sheetFoot(`Último entreno detectado: ${agoTxt(S.pasos.entreno_ultimo)}`, null, "Ir a Entreno", "#/training") : sheetFoot(null, "entreno", "Ir a Entreno", "#/training");
   })() : null,
   { big: true, desc: w.notes || "", titleExtra: fitc(h("span", { class: "wk-hd" }, mkChips())) });
+}
+
+// Pulsaciones del entreno (si el reloj las tiene): gráfica con las zonas y los ejercicios debajo, media/máx./mín., zonas y gasto
+const ZCOL = { z1: "#9aa3ad", z2: "#4f9fd9", z3: "#3fae84", z4: "#e0913a", z5: "#d9473f" };
+function wkHrBlock(w, hr) {
+  const NS = "http://www.w3.org/2000/svg", E = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const pts = hr.serie.map(([t, v]) => [((+t.slice(0, 2)) * 3600 + (+t.slice(3, 5)) * 60 + (+t.slice(6, 8) || 0)) / 60, v]);
+  const t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1;
+  const W = 640, H = 170, P = { l: 30, r: 6, t: 8, b: 30 }, lo = Math.max(40, Math.min(...pts.map((p) => p[1])) - 10), hi = Math.max(hr.fc_max_ref, ...pts.map((p) => p[1])) + 2;
+  const x = (t) => P.l + ((t - t0) / Math.max(1, t1 - t0)) * (W - P.l - P.r), y = (v) => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b);
+  const svg = E("svg", { viewBox: `0 0 ${W} ${H}`, class: "hrch", preserveAspectRatio: "none" });
+  for (const z of hr.zonas) if (z.hasta > lo) svg.append(E("rect", { x: P.l, width: W - P.l - P.r, y: y(Math.min(hi, z.hasta + 1)), height: Math.max(0, y(Math.max(lo, z.desde)) - y(Math.min(hi, z.hasta + 1))), fill: ZCOL[z.zona], "fill-opacity": 0.1 }));
+  for (const z of hr.zonas) if (z.desde > lo && z.desde < hi) { svg.append(E("line", { x1: P.l, x2: W - P.r, y1: y(z.desde), y2: y(z.desde), class: "hrg" })); const tt = E("text", { x: P.l - 4, y: y(z.desde) + 3.5, class: "hrt", "text-anchor": "end" }); tt.textContent = z.desde; svg.append(tt); }
+  svg.append(E("path", { d: pts.map((p, i) => (i ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1)).join(" "), class: "hrl" }));
+  const pk = (hr.picos || []).map((t) => (+t.slice(0, 2)) * 60 + (+t.slice(3, 5)));
+  for (const m of pk) { const v = (pts.find((p) => Math.abs(p[0] - m) < 0.6) || [0, 0])[1]; if (v) svg.append(E("circle", { cx: x(m), cy: y(v) - 5, r: 2.6, class: "hrpk" })); }
+  // ejercicios en orden, repartidos por su número de series de trabajo (Hevy no da la hora de cada serie)
+  const exs = w.exercises.map((e) => [e.name, e.sets.filter((s_) => s_.type !== "calentamiento").length]).filter((e) => e[1]);
+  const tot = exs.reduce((a, e) => a + e[1], 0) || 1, PAL = ["#4f7fd9", "#e0913a", "#9b7fd1", "#4fa7a0", "#d9473f", "#c9a227", "#7a8b99"];
+  let a = t0;
+  exs.forEach(([n, k], i) => { const b = a + (t1 - t0) * k / tot; const r = E("rect", { x: x(a) + 1, width: Math.max(1, x(b) - x(a) - 2), y: H - P.b + 6, height: 7, rx: 3, fill: PAL[i % PAL.length] }); const ti = E("title", {}); ti.textContent = dispName(n); r.append(ti); svg.append(r); a = b; });
+  for (const [t, al] of [[t0, "start"], [(t0 + t1) / 2, "middle"], [t1, "end"]]) { const tt = E("text", { x: x(t), y: H - 4, class: "hrt", "text-anchor": al }); tt.textContent = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(Math.round(t % 60)).padStart(2, "0")}`; svg.append(tt); }
+  const zMax = Math.max(1, ...hr.zonas.map((z) => z.min)), zTot = hr.zonas.reduce((q, z) => q + z.min, 0) || 1;
+  const k = hr.kcal;
+  const kv = (l, v, sub, on) => h("div", { class: "hrkv" + (on ? " on" : "") }, h("span", null, l, sub ? h("small", null, sub) : null), h("b", { class: "num" }, v == null ? "—" : fmt(v) + " kcal"));
+  return h("div", { class: "card2 hrb" },
+    h("div", { class: "hrb-h" }, h("b", null, "Pulsaciones"), h("span", { class: "faint" }, `${hr.inicio}–${hr.fin} · reloj`)),
+    h("div", { class: "hr3" }, ...[["Media", hr.media], ["Máx.", hr.max], ["Mín.", hr.min]].map(([l, v]) => h("div", null, h("span", null, l), h("b", { class: "num" }, String(v), h("small", null, " lpm"))))),
+    svg,
+    h("div", { class: "hrleg" }, ...exs.map(([n], i) => h("span", null, h("i", { style: { background: PAL[i % PAL.length] } }), dispName(n))),
+      pk.length ? h("span", { class: "faint" }, h("i", { class: "pkd" }), `${pk.length} picos` + (hr.series_trabajo ? ` · ${hr.series_trabajo} series` : "")) : null),
+    h("div", { class: "hrb-st" }, "Zonas"),
+    h("div", { class: "hrz" }, ...hr.zonas.slice().reverse().map((z) => h("div", { class: "hrz-r" },
+      h("span", { class: "hrz-n" }, h("i", { style: { background: ZCOL[z.zona] } }), z.nombre), h("span", { class: "hrz-l faint num" }, `${z.desde}–${z.hasta}`),
+      h("span", { class: "hrz-b" }, h("i", { style: { width: (100 * z.min / zMax) + "%", background: ZCOL[z.zona] } })),
+      h("b", { class: "num" }, `${fmt(z.min)} min`), h("span", { class: "faint num hrz-p" }, Math.round(100 * z.min / zTot) + " %")))),
+    k ? h("div", { class: "hrb-st" }, "Gasto del entreno") : null,
+    k ? h("div", { class: "hrkvs" },
+      kv("Por los ejercicios", k.agente, "lo que estimó el agente"),
+      kv("Por las pulsaciones", k.pulso, "fórmula de Keytel, sin el reposo"),
+      k.reloj ? kv("Lo que dice el reloj", k.reloj.netas, `${fmt(k.reloj.brutas)} con el reposo`) : null,
+      kv("Propuesta", k.propuesta, k.regla, true)) : null);
 }
 
 // Ajustes del ejercicio: material, peso de la máquina, polea que pesa la mitad y si es a un brazo.

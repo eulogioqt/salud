@@ -570,3 +570,86 @@ def _hevy_csv(c, q, b, s):
 @route("POST", r"/api/templates/(\d+)/image")
 def _tpl_img(c, q, b, s, tid):
     return T.set_template_image(c, int(tid), data_url=b.get("data_url"), source=s)
+
+
+# ---- Entrenos detectados por el móvil o el reloj (uno a uno) y datos del reloj
+@route("GET", r"/api/sessions")
+def _ses_list(c, q, b, s):
+    from . import watch as W
+    if q.get("fecha"):
+        return {"detectados": W.detected(c, q["fecha"])}
+    n = int(q.get("dias") or 7)
+    if q.get("estado") == "todos":
+        out = []
+        for i in range(n):
+            out += W.detected(c, core.shift(core.today(), -i))
+        return {"detectados": out}
+    return {"detectados": W.pending(c, n)}
+
+
+@route("POST", r"/api/sessions/(\d+)/(descartar|recuperar|asociar|importar)")
+def _ses_do(c, q, b, s, sid, acc):
+    from . import watch as W
+    return W.resolve(c, int(sid), acc, b, s)
+
+
+@route("GET", r"/api/workouts/(\d+)/hr")
+def _wk_hr(c, q, b, s, wid):
+    from . import watch as W
+    return W.workout_hr(c, int(wid)) or {}
+
+
+@route("GET", r"/api/days/(\d{4}-\d{2}-\d{2})/hr")
+def _day_hr(c, q, b, s, d):
+    from . import watch as W
+    return W.day_hr(c, d) or {}
+
+
+@route("GET", r"/api/sleep/(\d{4}-\d{2}-\d{2})")
+def _sleep(c, q, b, s, d):
+    from . import watch as W
+    return {"noche": W.sleep_night(c, d), "recomendado": W.sleep_goal_hint(c)}
+
+
+@route("PUT", r"/api/sleep/goal")
+def _sleep_goal(c, q, b, s):
+    m = core._num(b.get("min"), "objetivo de sueño", 240, 720)
+    core.set_setting(c, "sueno_objetivo_min", str(int(m)), s)
+    return {"ok": True, "min": int(m)}
+
+
+# ---- Avisos al móvil (Web Push). La clave pública y el envío necesitan la carpeta del servidor (PUSH_DIR, la pone server.py)
+PUSH_DIR = None
+
+
+@route("GET", r"/api/push")
+def _push_get(c, q, b, s):
+    from . import push as P
+    return {"clave": P.vapid(PUSH_DIR)[1] if PUSH_DIR else None, "avisos": P.prefs(c),
+            "dispositivos": c.execute("SELECT COUNT(*) FROM push_subs").fetchone()[0]}
+
+
+@route("PUT", r"/api/push")
+def _push_put(c, q, b, s):
+    from . import push as P
+    return {"avisos": P.set_prefs(c, b, s)}
+
+
+@route("POST", r"/api/push/subscribe")
+def _push_sub(c, q, b, s):
+    from . import push as P
+    return P.subscribe(c, b.get("sub") or {}, b.get("ua") or "")
+
+
+@route("POST", r"/api/push/unsubscribe")
+def _push_unsub(c, q, b, s):
+    from . import push as P
+    return P.unsubscribe(c, b.get("endpoint") or "")
+
+
+@route("POST", r"/api/push/test")
+def _push_test(c, q, b, s):
+    from . import push as P
+    if not PUSH_DIR:
+        raise ValidationError("Los avisos solo funcionan en el servidor")
+    return {"enviados": P.notify(PUSH_DIR, c, "Salud", "Aviso de prueba", "/")}

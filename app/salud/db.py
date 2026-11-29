@@ -27,7 +27,9 @@ DEFAULT_DB = os.path.join(DATA_DIR, "salud.db")
 
 
 def now_local() -> datetime:
-    """Hora local de Madrid (fallback: hora local del sistema)."""
+    """Hora local de Madrid (fallback: hora local del sistema). SALUD_AHORA=AAAA-MM-DDTHH:MM la fija (solo para pruebas)."""
+    if os.environ.get("SALUD_AHORA"):
+        return datetime.fromisoformat(os.environ["SALUD_AHORA"])
     try:
         from zoneinfo import ZoneInfo  # type: ignore
         return datetime.now(ZoneInfo("Europe/Madrid")).replace(tzinfo=None)
@@ -354,6 +356,33 @@ MIGRATIONS = [
         key TEXT PRIMARY KEY, kind TEXT NOT NULL, start TEXT NOT NULL, end TEXT,
         value REAL, vmin REAL, vmax REAL, origin TEXT, data TEXT, received_at TEXT);
     CREATE INDEX idx_metric_kind_start ON metric_samples(kind, start);
+    """,
+    # v22 — peso de la receta ya cocinada (opcional): para apuntar lo que te sirves en gramos
+    """
+    ALTER TABLE templates ADD COLUMN cooked_g REAL;
+    """,
+    # v23 — prioridad de cada origen de pasos (1 = reloj/pulsera, 2 = móvil: por cada hora manda el de menor número que tenga
+    # pasos) y entrenos detectados gestionables uno a uno (descartar, asociar a un entreno, importar) sin borrar lo recibido
+    """
+    ALTER TABLE step_buckets ADD COLUMN prio INTEGER NOT NULL DEFAULT 1;
+    DROP VIEW steps_v;
+    CREATE VIEW steps_v AS
+        WITH h AS (SELECT substr(start,1,13) AS hr, origin AS o, MIN(prio) AS p, SUM(steps) AS n FROM step_buckets GROUP BY hr, origin),
+             w AS (SELECT hr, o FROM h h1 WHERE h1.n > 0 AND NOT EXISTS (SELECT 1 FROM h h2 WHERE h2.hr=h1.hr AND h2.n > 0 AND
+                     (h2.p < h1.p OR (h2.p = h1.p AND (h2.n > h1.n OR (h2.n = h1.n AND h2.o < h1.o)))))
+                   UNION SELECT hr, MIN(o) FROM h GROUP BY hr HAVING MAX(n) = 0)
+        SELECT b.start, b.end, b.steps, b.received_at, b.origin FROM step_buckets b
+        JOIN w ON substr(b.start,1,13)=w.hr AND b.origin=w.o;
+    ALTER TABLE hc_sessions ADD COLUMN ext_id TEXT;
+    ALTER TABLE hc_sessions ADD COLUMN status TEXT;
+    ALTER TABLE hc_sessions ADD COLUMN workout_id INTEGER;
+    ALTER TABLE hc_sessions ADD COLUMN resolved_at TEXT;
+    ALTER TABLE hc_sessions ADD COLUMN data TEXT;
+    """,
+    # v24 — avisos al móvil (Web Push): dispositivos suscritos y avisos ya mandados (para no repetirlos)
+    """
+    CREATE TABLE push_subs(endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, ua TEXT, created_at TEXT);
+    CREATE TABLE push_log(key TEXT PRIMARY KEY, ts TEXT);
     """,
 ]
 

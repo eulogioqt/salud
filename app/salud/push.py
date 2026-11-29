@@ -1,0 +1,191 @@
+"""Avisos al móvil (Web Push): los decide y manda el servidor, con la app cerrada.
+
+Cómo llega un aviso: el navegador del móvil (Chrome en Android; Safari en iPhone con la web en la pantalla de inicio)
+da una dirección de su servicio de avisos (Google o Apple) al activar los avisos. El servidor manda ahí el aviso
+cifrado y firmado (es lo que exige el estándar: RFC 8291 y RFC 8292) y el móvil lo enseña aunque la app esté cerrada.
+Para firmar y cifrar se usa `cryptography` (ya está en el servidor).
+
+Cada aviso se decide justo al mandarlo (si ya has apuntado la cena, no hay aviso de la cena), así que no hay nada
+que cancelar en el móvil. Qué avisos quiere cada persona: Perfil → Avisos.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import struct
+import time
+import urllib.request
+
+from .db import rows, ts
+
+# Avisos que hay, con su valor por defecto
+KINDS = {
+    "suplementos": ("Suplementos y píldora", "A su hora, si no está marcado", True),
+    "cena": ("Cena sin apuntar", "A las 22:30, si no hay nada en la cena", True),
+    "cierre": ("Día sin cerrar", "A las 11:00 del día siguiente", True),
+    "entreno": ("Entreno sin subir", "Cuando el reloj detecta uno que no está en Hevy", True),
+    "pesaje": ("Pesaje", "A las 9:00, si hace 3 días que no te pesas", False),
+}
+
+
+def _b64(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def _unb64(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+# ------------------------------------------------------------------ claves VAPID (una por servidor) ---
+
+def vapid(base_dir):
+    """Clave del servidor para firmar los avisos; se crea la primera vez."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization
+    p = os.path.join(base_dir, "vapid.json")
+    if os.path.exists(p):
+        with open(p) as f:
+            d = json.load(f)
+        key = serialization.load_pem_private_key(d["pem"].encode(), password=None)
+    else:
+        key = ec.generate_private_key(ec.SECP256R1())
+        pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+        with open(p, "w") as f:
+            json.dump({"pem": pem}, f)
+        os.chmod(p, 0o600)
+    pub = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    return key, _b64(pub)
+
+
+def _jwt(key, aud, sub="mailto:avisos@salud.local"):
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec, utils
+    h = _b64(json.dumps({"typ": "JWT", "alg": "ES256"}).encode())
+    p = _b64(json.dumps({"aud": aud, "exp": int(time.time()) + 12 * 3600, "sub": sub}).encode())
+    der = key.sign(("%s.%s" % (h, p)).encode(), ec.ECDSA(hashes.SHA256()))
+    r, s = utils.decode_dss_signature(der)
+    return "%s.%s.%s" % (h, p, _b64(r.to_bytes(32, "big") + s.to_bytes(32, "big")))
+
+
+def _encrypt(sub, data: bytes):
+    """Cifrado aes128gcm del aviso para esa suscripción (RFC 8291)."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    ua_pub = _unb64(sub["p256dh"])
+    auth = _unb64(sub["auth"])
+    eph = ec.generate_private_key(ec.SECP256R1())
+    as_pub = eph.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    shared = eph.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua_pub))
+    ikm = HKDF(hashes.SHA256(), 32, auth, b"WebPush: info\x00" + ua_pub + as_pub).derive(shared)
+    salt = os.urandom(16)
+    cek = HKDF(hashes.SHA256(), 16, salt, b"Content-Encoding: aes128gcm\x00").derive(ikm)
+    nonce = HKDF(hashes.SHA256(), 12, salt, b"Content-Encoding: nonce\x00").derive(ikm)
+    body = AESGCM(cek).encrypt(nonce, data + b"\x02", None)
+    return salt + struct.pack(">IB", 4096, len(as_pub)) + as_pub + body
+
+
+def send(base_dir, sub, title, body, url="/", tag=None):
+    """Manda un aviso a una suscripción. Devuelve el código HTTP (404/410 = ya no existe: hay que borrarla)."""
+    key, pub = vapid(base_dir)
+    ep = sub["endpoint"]
+    aud = "/".join(ep.split("/")[:3])
+    data = json.dumps({"title": title, "body": body, "url": url, "tag": tag}, ensure_ascii=False).encode()
+    req = urllib.request.Request(ep, data=_encrypt(sub, data), method="POST", headers={
+        "TTL": "43200", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "normal",
+        "Authorization": "vapid t=%s, k=%s" % (_jwt(key, aud), pub)})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+# ------------------------------------------------------------------ suscripciones y ajustes (en la BD de cada persona) ---
+
+def subscribe(conn, sub, ua=""):
+    if not (sub.get("endpoint") or "").startswith("https://") or not (sub.get("keys") or {}).get("p256dh"):
+        from .db import ValidationError
+        raise ValidationError("Suscripción no válida")
+    conn.execute("INSERT INTO push_subs(endpoint, p256dh, auth, ua, created_at) VALUES(?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET "
+                 "p256dh=excluded.p256dh, auth=excluded.auth, ua=excluded.ua", (sub["endpoint"], sub["keys"]["p256dh"], sub["keys"]["auth"], ua[:200], ts()))
+    return {"ok": True}
+
+
+def unsubscribe(conn, endpoint):
+    conn.execute("DELETE FROM push_subs WHERE endpoint=?", (endpoint,))
+    return {"ok": True}
+
+
+def prefs(conn):
+    from .core import get_setting
+    cur = json.loads(get_setting(conn, "avisos") or "{}")
+    return {k: {"titulo": t, "cuando": w, "on": bool(cur.get(k, d))} for k, (t, w, d) in KINDS.items()}
+
+
+def set_prefs(conn, data, source="web"):
+    from .core import set_setting, get_setting
+    cur = json.loads(get_setting(conn, "avisos") or "{}")
+    cur.update({k: bool(v) for k, v in data.items() if k in KINDS})
+    set_setting(conn, "avisos", json.dumps(cur), source)
+    return prefs(conn)
+
+
+def notify(base_dir, conn, title, body, url="/", tag=None, key=None):
+    """Manda a todos los dispositivos de la persona (una sola vez por `key`). Borra las suscripciones caducadas."""
+    if key and conn.execute("SELECT 1 FROM push_log WHERE key=?", (key,)).fetchone():
+        return 0
+    n = 0
+    for s in rows(conn.execute("SELECT * FROM push_subs")):
+        code = send(base_dir, s, title, body, url, tag)
+        if code in (404, 410):
+            conn.execute("DELETE FROM push_subs WHERE endpoint=?", (s["endpoint"],))
+        elif 200 <= code < 300:
+            n += 1
+    if key:
+        conn.execute("INSERT OR IGNORE INTO push_log(key, ts) VALUES(?,?)", (key, ts()))
+    return n
+
+
+# ------------------------------------------------------------------ qué avisar (cada minuto) ---
+
+def due(conn, now):
+    """Avisos que tocan ahora: [(clave única, título, texto, url)]. Se decide en el momento con los datos de ese instante."""
+    from . import core, watch
+    p = {k: v["on"] for k, v in prefs(conn).items()}
+    d, hm = now.date().isoformat(), now.strftime("%H:%M")
+    out = []
+    if p["suplementos"]:
+        taken = core.supplements_taken(conn, d)
+        for x in core.supplements(conn, d):
+            if x.get("due") and x.get("supp_notify") and x.get("supp_time") and x["supp_time"][:5] <= hm and not taken.get(x["id"]):
+                out.append(("supp:%s:%s" % (x["id"], d), x["name"], "Toca tomarla" if "píldora" in x["name"].lower() else "Toca tomarlo", "/"))
+    if p["cena"] and hm >= "22:30":
+        st = core.get_day_row(conn, d)
+        n = conn.execute("SELECT COUNT(*) FROM entries WHERE date=? AND meal='cena' AND deleted_at IS NULL", (d,)).fetchone()[0]
+        if n == 0 and (not st or st.get("status") != "cerrado"):
+            out.append(("cena:" + d, "Cena sin apuntar", "No hay nada en la cena de hoy", "/"))
+    if p["cierre"] and hm >= "11:00":
+        y = core.shift(d, -1)
+        r = conn.execute("SELECT status FROM days WHERE date=?", (y,)).fetchone()
+        if r and r["status"] != "cerrado" and conn.execute("SELECT 1 FROM entries WHERE date=? AND deleted_at IS NULL", (y,)).fetchone():
+            out.append(("cierre:" + y, "Día sin cerrar", "Ayer está sin cerrar", "/#/dia/" + y))
+    if p["entreno"]:
+        for g in watch.pending(conn, 2):
+            out.append(("entreno:%s" % g["id"], "Entreno sin subir", "%s · %s–%s · %d min" % (g["titulo"] or g["tipo"].capitalize(), g["inicio"], g["fin"], g["minutos"]), "/#/dia/" + g["fecha"]))
+    if p["pesaje"] and hm >= "09:00":
+        last = conn.execute("SELECT MAX(date) FROM days WHERE weight_kg IS NOT NULL").fetchone()[0]
+        if last and last <= core.shift(d, -3):
+            out.append(("pesaje:" + d, "Pesaje", "Hace %d días que no te pesas" % ((now.date() - __import__("datetime").date.fromisoformat(last)).days), "/"))
+    return out
+
+
+def tick(base_dir, conn, now):
+    if not conn.execute("SELECT 1 FROM push_subs").fetchone():
+        return 0
+    n = 0
+    for key, title, body, url in due(conn, now):
+        n += notify(base_dir, conn, title, body, url, tag=key.split(":")[0], key=key)
+    return n

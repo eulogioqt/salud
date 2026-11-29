@@ -613,13 +613,21 @@ def list_foods(conn, include_hidden=False):
     since = shift(today(), -60)
     freq = {r["food_id"]: r["n"] for r in conn.execute(
         "SELECT food_id, COUNT(*) n FROM entries WHERE deleted_at IS NULL AND food_id IS NOT NULL AND date>=? GROUP BY food_id", (since,))}
-    last = {}
+    # Por comida (lo que se apunta suelto, no dentro de una receta): veces en 60 días y la cantidad de la última vez en esa comida
+    by_meal = {}
+    for r in conn.execute("SELECT food_id, meal, COUNT(DISTINCT date) n FROM entries WHERE deleted_at IS NULL AND food_id IS NOT NULL "
+                          "AND template_id IS NULL AND date>=? GROUP BY food_id, meal", (since,)):
+        by_meal.setdefault(r["food_id"], {})[r["meal"]] = r["n"]
+    last, last_m = {}, {}
     for r in conn.execute(
-            "SELECT food_id, unit_key, quantity FROM entries WHERE deleted_at IS NULL AND food_id IS NOT NULL ORDER BY id"):
+            "SELECT food_id, meal, unit_key, quantity FROM entries WHERE deleted_at IS NULL AND food_id IS NOT NULL ORDER BY id"):
         last[r["food_id"]] = {"unit_key": r["unit_key"], "quantity": r["quantity"]}
+        last_m.setdefault(r["food_id"], {})[r["meal"]] = {"unit_key": r["unit_key"], "quantity": r["quantity"]}
     for f in foods:
         f["uses_60d"] = freq.get(f["id"], 0)
         f["last"] = last.get(f["id"])
+        f["uses_meal"] = by_meal.get(f["id"], {})
+        f["last_meal"] = last_m.get(f["id"], {})
     return foods
 
 
@@ -914,8 +922,12 @@ def list_templates(conn, include_hidden=False):
     out = []
     freq = {r[0]: r[1] for r in conn.execute(  # veces que se ha apuntado en 60 días (cada día que sale cuenta una)
         "SELECT template_id, COUNT(DISTINCT date) FROM entries WHERE deleted_at IS NULL AND template_id IS NOT NULL AND date>=? GROUP BY template_id", (shift(today(), -60),))}
+    bym = {}
+    for r in conn.execute("SELECT template_id, meal, COUNT(DISTINCT date) FROM entries WHERE deleted_at IS NULL AND template_id IS NOT NULL "
+                          "AND date>=? GROUP BY template_id, meal", (shift(today(), -60),)):
+        bym.setdefault(r[0], {})[r[1]] = r[2]
     for t in rows(conn.execute(q)):
-        out.append(dict(template_detail(conn, t), uses_60d=freq.get(t["id"], 0)))
+        out.append(dict(template_detail(conn, t), uses_60d=freq.get(t["id"], 0), uses_meal=bym.get(t["id"], {})))
     return out
 
 
@@ -982,8 +994,9 @@ def create_template(conn, data, source="web"):
         raise ValidationError("Franja no válida")
     with tx(conn, "create_template", source, payload=data):
         serv = _num(data.get("servings"), "raciones", 0.01, 1000)
-        cur = conn.execute("INSERT INTO templates(name,meal,notes,favorite,servings,reviewed,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
-                           (name, meal, data.get("notes"), 1 if data.get("favorite") else 0, serv if serv and serv != 1 else None,
+        cooked = _num(data.get("cooked_g"), "peso cocinado", 1, 100000)
+        cur = conn.execute("INSERT INTO templates(name,meal,notes,favorite,servings,cooked_g,reviewed,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                           (name, meal, data.get("notes"), 1 if data.get("favorite") else 0, serv if serv and serv != 1 else None, cooked,
                             _auto_reviewed(conn, data, source), ts(), ts()))
         _write_template_items(conn, cur.lastrowid, data.get("items") or [])
     return get_template(conn, cur.lastrowid)
@@ -992,9 +1005,11 @@ def create_template(conn, data, source="web"):
 def update_template(conn, tid, data, source="web"):
     get_template(conn, tid)
     with tx(conn, "update_template", source, ref=tid, payload=data):
-        for k in ("name", "meal", "notes", "favorite", "hidden", "deleted", "reviewed", "image", "image_source", "servings"):
+        for k in ("name", "meal", "notes", "favorite", "hidden", "deleted", "reviewed", "image", "image_source", "servings", "cooked_g"):
             if k in data:
                 v = data[k]
+                if k == "cooked_g":
+                    v = _num(v, "peso cocinado", 1, 100000)
                 if k == "servings":
                     v = _num(v, "raciones", 0.01, 1000)
                     v = v if v and v != 1 else None
@@ -1437,7 +1452,17 @@ def energy(conn, d, intake_kcal=None, day=None, acts=None, raw=False):
             x["kcal"] = round(x["kcal"] * cal_e)
     ex_total = sum(x["kcal"] for x in ex)
     total = None if bmr is None else bmr + tef + neat + (steps_kcal or 0) + ex_total + cal_a
+    # Hoy (abierto): lo gastado HASTA AHORA. Metabolismo, día a día y ajuste de la calibración van por la parte del día que ha
+    # pasado; pasos, entrenos y digestión ya son lo que llevas.
+    now = None
+    if d == today() and day.get("status") != "cerrado" and bmr is not None:
+        from .db import now_local
+        t = now_local()
+        f = min(1.0, (t.hour * 3600 + t.minute * 60 + t.second) / 86400)
+        now = {"hora": t.strftime("%H:%M"), "frac": round(f, 4), "bmr": round(bmr * f), "neat": round(neat * f), "cal": round(cal_a * f),
+               "total": round(bmr * f + tef + neat * f + (steps_kcal or 0) + ex_total + cal_a * f)}
     return {
+        "now": now,
         "steps_kcal_raw": None if steps_raw is None else round(steps_raw), "exercise_kcal_raw": round(ex_raw),
         "calibration": {"ajuste_kcal": round(cal_a), "pasos_factor": cal_p, "ejercicio_factor": cal_e},
         "weight_used_kg": None if kg is None else round(kg, 2), "weight_source": ksrc, "weight_measured": measured,
@@ -1497,7 +1522,7 @@ def day_state(conn, d=None):
         "weight_est_fit": day["weight_kg"] is None and any(k > d for k in weights_between(conn, d, "9999-12-31")),
         "approx_kcal": round(sum(e["kcal"] or 0 for e in entries if e["quality"] not in ("etiqueta", "historico"))),
         "entry_count": len(entries), "open_days": open_days(conn), "today_entry_count": len(entries) if d == today() else conn.execute("SELECT COUNT(*) FROM entries WHERE date=? AND deleted_at IS NULL", (today(),)).fetchone()[0], "closure": closure, "closure_count": n_closures, "rev": rev(conn),
-        "steps_hours": steps_hours(conn, d), "supplements": supplements(conn, d), "supplements_taken": supplements_taken(conn, d), "supplements_counts": supplements_counts(conn, d), "party": bool(day.get("party")) if isinstance(day, dict) else False, "sessions": hc_sessions(conn, d), "neat_levels": [{"key": k, "label": l, "kcal": v, "kcal_adj": round(v * (en.get("neat_factor") or 1))} for k, l, v in NEAT_LEVELS],
+        "steps_hours": steps_hours(conn, d), "supplements": supplements(conn, d), "supplements_taken": supplements_taken(conn, d), "supplements_counts": supplements_counts(conn, d), "party": bool(day.get("party")) if isinstance(day, dict) else False, "sessions": hc_sessions(conn, d), "sleep": _sleep_brief(conn, d), "neat_hint": _neat_hint(conn, d, en), "neat_levels": [{"key": k, "label": l, "kcal": v, "kcal_adj": round(v * (en.get("neat_factor") or 1))} for k, l, v in NEAT_LEVELS],
     }
 
 
@@ -1516,9 +1541,11 @@ def close_check(conn, d):
         w.append({"level": "importante", "code": "pasos", "text": "Faltan los pasos (si no anduviste, pon 0): sin ellos el gasto queda incompleto"})
     # «cómo fue el día» no es un aviso: es obligatorio elegirlo para cerrar (needs_neat)
     # (sin entreno no es un aviso: el día cuenta como descanso; sí lo es si el móvil dice que entrenó y falta el entreno)
-    for x in hc_sessions(conn, d):
-        if not x["registrada"]:
-            w.append({"level": "importante", "code": "entreno", "text": "Has entrenado%s (%s, %d min): manda el entreno a tu agente" % (" «%s»" % x["titulo"] if x["titulo"] else "", x["inicio"], x["minutos"])})
+    from . import watch as W
+    for x in W.detected(conn, d):
+        if x["estado"] == "pendiente":
+            w.append({"level": "importante", "code": "entreno", "id": x["id"], "text": "Entreno detectado sin subir%s (%s–%s, %d min, %s; id %d): súbelo, asócialo a uno que ya esté o descártalo" % (
+                " «%s»" % x["titulo"] if x["titulo"] else "", x["inicio"], x["fin"], x["minutos"], x["origen"], x["id"])})
     if st["entry_count"] == 0:
         w.append({"level": "importante", "code": "comidas", "text": "No hay comidas registradas"})
     else:
@@ -2094,9 +2121,10 @@ def ingest_health(conn, payload, source="health"):
                 conn.execute("DELETE FROM step_buckets WHERE substr(start,1,10)=? AND start<>? AND "
                              "(julianday(end)-julianday(start))*24 > 3", (key[:10], key))
             org = str(r.get("origin") or ((r.get("metadata") or {}).get("data_origin")) or "")[:60]
-            conn.execute("INSERT INTO step_buckets(start, end, steps, received_at, origin) VALUES(?,?,?,?,?) "
-                         "ON CONFLICT(start, origin) DO UPDATE SET end=excluded.end, steps=excluded.steps, received_at=excluded.received_at",
-                         (key, end.strftime("%Y-%m-%dT%H:%M:%S"), cnt, ts(), org))
+            prio = 2 if r.get("phone") else 1  # el móvil solo cuenta en las horas en que no hay pasos del reloj
+            conn.execute("INSERT INTO step_buckets(start, end, steps, received_at, origin, prio) VALUES(?,?,?,?,?,?) "
+                         "ON CONFLICT(start, origin) DO UPDATE SET end=excluded.end, steps=excluded.steps, received_at=excluded.received_at, prio=excluded.prio",
+                         (key, end.strftime("%Y-%m-%dT%H:%M:%S"), cnt, ts(), org, prio))
             days.add(key[:10])
             n += 1
         out = []
@@ -2150,6 +2178,9 @@ def ingest_metrics(conn, payload):
         n = 0
         for r in recs:
             t0 = r.get("time") or r.get("start_time") or r.get("session_start_time")
+            if not t0 and r.get("session_end_time") and isinstance(r.get("duration_seconds"), (int, float)):
+                from datetime import datetime as _d2, timedelta as _t2
+                t0 = (_d2.fromisoformat(str(r["session_end_time"]).replace("Z", "+00:00")) - _t2(seconds=r["duration_seconds"])).isoformat()
             if not t0:
                 continue
             try:
@@ -2217,77 +2248,53 @@ def _ingest_sessions(conn, payload):
         dur = int(dur) if isinstance(dur, (int, float)) else int((b - a).total_seconds())
         if dur < 120:  # menos de 2 minutos: ruido
             continue
-        origin = ((r.get("metadata") or {}).get("data_origin") or "")[:60] or None
-        conn.execute("INSERT INTO hc_sessions(start, end, type, duration_s, received_at, title, origin) VALUES(?,?,?,?,?,?,?) "
+        meta = r.get("metadata") or {}
+        origin = (meta.get("data_origin") or "")[:60] or None
+        extra = {k: v for k, v in r.items() if k not in ("metadata", "start_time", "end_time", "type", "title", "duration_seconds")}
+        # Si vuelve a llegar (editada en su app), se actualizan sus datos; lo que se decidió (descartada, asociada) se mantiene
+        conn.execute("INSERT INTO hc_sessions(start, end, type, duration_s, received_at, title, origin, ext_id, data) VALUES(?,?,?,?,?,?,?,?,?) "
                      "ON CONFLICT(start) DO UPDATE SET end=excluded.end, type=excluded.type, duration_s=excluded.duration_s, "
-                     "received_at=excluded.received_at, title=excluded.title, origin=excluded.origin",
+                     "received_at=excluded.received_at, title=excluded.title, origin=excluded.origin, ext_id=excluded.ext_id, data=excluded.data",
                      (a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"), str(r.get("type") or ""), dur, ts(),
-                      (str(r.get("title") or "").strip()[:80] or None), origin))
+                      (str(r.get("title") or "").strip()[:80] or None), origin, meta.get("id"),
+                      json.dumps(extra, ensure_ascii=False, default=str) if extra else None))
         n += 1
     return n
 
 
-def hc_sessions(conn, d):
-    """Sesiones de ejercicio del móvil de ese día (sin las caminatas), con «registrada» si ya hay un entreno o actividad que la cubre."""
-    d = _date(d)
-    wos = [dict(r) for r in conn.execute("SELECT start_time, duration_min FROM workouts WHERE date=? AND deleted_at IS NULL", (d,))]
-    acts = conn.execute("SELECT COUNT(*) FROM activities a WHERE a.date=? AND a.deleted_at IS NULL AND a.type<>'caminata' "
-                        "AND NOT EXISTS(SELECT 1 FROM workouts w WHERE w.activity_id=a.id)", (d,)).fetchone()[0]
+def _neat_hint(conn, d, en):
+    from . import watch as W
+    try:
+        return W.neat_hint(conn, d, en)
+    except Exception:
+        return None
 
-    def mins(hhmm):
-        h_, m_ = hhmm[:5].split(":")
-        return int(h_) * 60 + int(m_)
-    # Cada entreno o actividad cubre SUS sesiones: los que tienen hora, las que se solapan con él; los que no tienen
-    # hora (o las actividades a mano), una sesión cada uno. Las sesiones que se solapan entre sí (el reloj y Hevy
-    # registrando el mismo entreno) son un solo entreno.
-    ses = []
-    for r in conn.execute("SELECT * FROM hc_sessions WHERE substr(start,1,10)=? ORDER BY start", (d,)):
-        tipo = _hc_type(r["type"])
-        if tipo == "caminata":
-            continue
-        a, b = mins(r["start"][11:16]), mins(r["end"][11:16]) if r["end"][:10] == d else 24 * 60
-        ses.append((a, b, r, tipo))
-    groups = []
-    for a, b, r, tipo in ses:
-        if groups and a <= groups[-1]["b"] + 15:
-            groups[-1]["b"] = max(groups[-1]["b"], b)
-            groups[-1]["items"].append((r, tipo))
-        else:
-            groups.append({"a": a, "b": b, "items": [(r, tipo)]})
-    spare = acts + sum(1 for w in wos if not w["start_time"])
+
+def _sleep_brief(conn, d):
+    from . import watch as W
+    try:
+        n = W.sleep_night(conn, d)
+    except Exception:
+        return None
+    return {"dormido_min": n["dormido_min"], "puntos": n["puntos"], "inicio": n["inicio"], "fin": n["fin"]} if n else None
+
+
+def hc_sessions(conn, d):
+    """Entrenos detectados del móvil ese día (ver watch.detected), con «registrada» si ya está resuelto."""
+    from . import watch as W
     out = []
-    for gi, g in enumerate(groups):
-        cov = False
-        for w in wos:
-            if w["start_time"]:
-                ws = mins(w["start_time"])
-                we = ws + (w["duration_min"] or 60)
-                if ws <= g["b"] + 45 and we >= g["a"] - 45:  # se solapan (con margen: Hevy y el móvil no empiezan a la vez)
-                    cov = True
-        if not cov and spare > 0:
-            spare -= 1
-            cov = True
-        for r, tipo in g["items"]:
-            app = {"com.hevy": "Hevy"}.get(r["origin"] or "", None)
-            out.append({"inicio": r["start"][11:16], "fin": r["end"][11:16], "minutos": round(r["duration_s"] / 60), "tipo": tipo,
-                        "titulo": r["title"], "app": app, "registrada": cov, "grupo": gi})
+    for g in W.detected(conn, _date(d)):
+        for x in g["sesiones"]:
+            out.append({"id": x["id"], "inicio": x["inicio"], "fin": x["fin"], "minutos": x["minutos"], "tipo": x["tipo"], "titulo": g["titulo"],
+                        "app": x["app"] if x["app"] == "Hevy" else None, "registrada": g["estado"] != "pendiente", "grupo": g["id"],
+                        "estado": g["estado"], "origen": g["origen"]})
     return out
 
 
 def pending_sessions(conn, days=4):
-    """Entrenos que el móvil ha detectado en los últimos días (abiertos) y que aún no se han subido."""
-    out, t = [], today()
-    for i in range(days):
-        d = shift(t, -i)
-        r = conn.execute("SELECT status FROM days WHERE date=?", (d,)).fetchone()
-        if r and r["status"] == "cerrado":
-            continue
-        seen = set()
-        for x in hc_sessions(conn, d):
-            if not x["registrada"] and x["grupo"] not in seen:  # el mismo entreno visto por el reloj y por Hevy: uno
-                seen.add(x["grupo"])
-                out.append(dict(x, fecha=d))
-    return sorted(out, key=lambda x: (x["fecha"], x["inicio"]))
+    """Entrenos que el móvil ha detectado en los últimos días (abiertos) y que aún no se han resuelto: uno por entreno."""
+    from . import watch as W
+    return [dict(g, registrada=False) for g in W.pending(conn, days)]
 
 
 # Báscula por Health Connect: tipo del envío → (campo de body_metrics, clave del valor, conversión)

@@ -1,0 +1,392 @@
+"""Datos del reloj (o del móvil) aplicados a Salud: entrenos detectados, pulsaciones de un entreno, sueño y día a día.
+
+Todo sale de lo que ya se guarda tal cual llega (`hc_sessions`, `metric_samples`, `step_buckets`), sea de Health Connect
+o de Apple Salud y de cualquier marca: aquí no hay nada propio de ningún fabricante.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+
+from .db import ValidationError, NotFound, rows, row, tx, ts
+
+HEVY = ("com.hevy", "com.hevyapp.hevy")
+# Zonas de pulsaciones por % de la FC máxima (las mismas que Zepp, Garmin, Polar…)
+ZONES = [("z1", "Moderado", 0.5), ("z2", "Intensivo", 0.6), ("z3", "Aeróbico", 0.7), ("z4", "Anaeróbico", 0.8), ("z5", "VO₂ máx.", 0.9)]
+# Fases del sueño de Health Connect (SleepSessionRecord.STAGE_TYPE_*) y de Apple Salud (ya traducidas en ios.py)
+STAGE = {"1": "awake", "2": "light", "3": "awake", "4": "light", "5": "deep", "6": "rem", "7": "awake", "0": "light",
+         "despierto": "awake", "dormido": "light", "ligero": "light", "profundo": "deep", "rem": "rem", "en_cama": "awake",
+         "awake": "awake", "light": "light", "deep": "deep", "sleeping": "light"}
+
+
+def _dt(s):
+    return datetime.fromisoformat(str(s)[:19])
+
+
+def _mins(a, b):
+    return max(0.0, (b - a).total_seconds() / 60)
+
+
+# ----------------------------------------------------------------- entrenos detectados ---
+
+def _type_of(conn, t):
+    from .core import _hc_type
+    return _hc_type(t)
+
+
+def _groups(conn, d):
+    """Sesiones del día (sin las caminatas) agrupadas: las que se solapan son el mismo entreno (Hevy y el reloj, p. ej.)."""
+    ses = []
+    for r in rows(conn.execute("SELECT rowid AS id, * FROM hc_sessions WHERE substr(start,1,10)=? ORDER BY start", (d,))):
+        r["tipo"] = _type_of(conn, r["type"])
+        if r["tipo"] == "caminata":
+            continue
+        r["a"], r["b"] = _dt(r["start"]), _dt(r["end"] or r["start"])
+        ses.append(r)
+    groups = []
+    for r in ses:
+        g = groups[-1] if groups else None
+        if g and r["a"] <= g["b"] + timedelta(minutes=10):
+            g["items"].append(r)
+            g["b"] = max(g["b"], r["b"])
+        else:
+            groups.append({"a": r["a"], "b": r["b"], "items": [r]})
+    return groups
+
+
+def detected(conn, d):
+    """Entrenos detectados de un día, cada uno con su estado: asociada (a un entreno), importada, descartada o pendiente."""
+    from .core import _date
+    d = _date(d)
+    wos = rows(conn.execute("SELECT id, title, start_time, duration_min, activity_id FROM workouts WHERE date=? AND deleted_at IS NULL", (d,)))
+    acts = [r[0] for r in conn.execute("SELECT a.id FROM activities a WHERE a.date=? AND a.deleted_at IS NULL AND a.type<>'caminata' "
+                                       "AND NOT EXISTS(SELECT 1 FROM workouts w WHERE w.activity_id=a.id)", (d,))]
+    linked = {it["workout_id"] for g in _groups(conn, d) for it in g["items"] if it["workout_id"]}
+    imported = {int(it["status"].split(":")[1]) for g in _groups(conn, d) for it in g["items"] if (it["status"] or "").startswith("importada:")}
+    spare = [("w", w["id"]) for w in wos if not w["start_time"] and w["id"] not in linked] + [("a", a) for a in acts if a not in imported]
+    out = []
+    for g in _groups(conn, d):
+        its = g["items"]
+        st = next((i["status"] for i in its if i["status"]), None)
+        wid = next((i["workout_id"] for i in its if i["workout_id"]), None)
+        how = "elegido"
+        if wid:
+            estado = "asociada"
+        elif st == "descartada":
+            estado = "descartada"
+        elif st and st.startswith("importada"):
+            estado = "importada"
+        else:
+            estado, how = "pendiente", None
+            for w in wos:  # un entreno con hora que se solape (Hevy y el reloj no empiezan a la vez): ese
+                if w["start_time"]:
+                    ws = datetime.fromisoformat("%sT%s:00" % (d, w["start_time"][:5]))
+                    we = ws + timedelta(minutes=w["duration_min"] or 60)
+                    if ws <= g["b"] + timedelta(minutes=30) and we >= g["a"] - timedelta(minutes=30):
+                        estado, wid, how = "asociada", w["id"], "auto"
+                        break
+            if estado == "pendiente" and spare:  # entreno sin hora o actividad a mano: cubre uno cada uno
+                k, i = spare.pop(0)
+                estado, how = ("asociada", "auto") if k == "w" else ("importada", "auto")
+                wid = i if k == "w" else None
+        apps = []
+        for i in its:
+            a = "Hevy" if (i["origin"] or "") in HEVY else "Reloj" if i["origin"] else "Móvil"
+            if a not in apps:
+                apps.append(a)
+        main = next((i for i in its if (i["origin"] or "") in HEVY), its[0])
+        w = next((x for x in wos if x["id"] == wid), None)
+        out.append({"id": its[0]["id"], "fecha": d, "inicio": g["a"].strftime("%H:%M"), "fin": g["b"].strftime("%H:%M"),
+                    "minutos": round(_mins(g["a"], g["b"])), "tipo": main["tipo"], "titulo": next((i["title"] for i in its if i["title"]), None),
+                    "origen": " + ".join(apps), "estado": estado, "como": how, "workout_id": wid, "entreno": w["title"] if w else None,
+                    "sesiones": [{"id": i["id"], "inicio": i["start"][11:16], "fin": (i["end"] or "")[11:16], "minutos": round(_mins(i["a"], i["b"])),
+                                  "app": "Hevy" if (i["origin"] or "") in HEVY else i["origin"], "tipo": i["tipo"]} for i in its]})
+    return out
+
+
+def pending(conn, days=7):
+    """Entrenos detectados sin resolver de los últimos días (los días cerrados no cuentan)."""
+    from .core import today, shift
+    out, t = [], today()
+    for i in range(days):
+        d = shift(t, -i)
+        r = conn.execute("SELECT status FROM days WHERE date=?", (d,)).fetchone()
+        if r and r["status"] == "cerrado":
+            continue
+        out += [g for g in detected(conn, d) if g["estado"] == "pendiente"]
+    return sorted(out, key=lambda x: (x["fecha"], x["inicio"]))
+
+
+def _group_of(conn, sid):
+    r = conn.execute("SELECT start FROM hc_sessions WHERE rowid=?", (sid,)).fetchone()
+    if not r:
+        raise NotFound("Entreno detectado %s no encontrado" % sid)
+    d = r["start"][:10]
+    for g in _groups(conn, d):
+        if any(i["id"] == sid for i in g["items"]):
+            return d, [i["id"] for i in g["items"]]
+    raise NotFound("Entreno detectado %s no encontrado" % sid)
+
+
+def resolve(conn, sid, accion, data=None, source="web"):
+    """descartar · recuperar · asociar {workout_id} · importar {tipo?, intensidad?, kcal_netas?, titulo?}. Vale para todo el grupo
+    (si el reloj y Hevy registraron el mismo entreno, se resuelven juntos). Nunca se borra lo recibido."""
+    data = data or {}
+    d, ids = _group_of(conn, int(sid))
+    q = ",".join("?" * len(ids))
+    if accion == "descartar":
+        with tx(conn, "sesion_descartar", source, d, ref=sid):
+            conn.execute("UPDATE hc_sessions SET status='descartada', workout_id=NULL, resolved_at=? WHERE rowid IN (%s)" % q, (ts(), *ids))
+    elif accion == "recuperar":
+        with tx(conn, "sesion_recuperar", source, d, ref=sid):
+            conn.execute("UPDATE hc_sessions SET status=NULL, workout_id=NULL, resolved_at=NULL WHERE rowid IN (%s)" % q, ids)
+    elif accion == "asociar":
+        wid = int(data.get("workout_id") or 0)
+        if not conn.execute("SELECT 1 FROM workouts WHERE id=? AND deleted_at IS NULL", (wid,)).fetchone():
+            raise ValidationError("Entreno %s no encontrado" % wid)
+        with tx(conn, "sesion_asociar", source, d, ref=sid, payload={"workout_id": wid}):
+            conn.execute("UPDATE hc_sessions SET status=NULL, workout_id=?, resolved_at=? WHERE rowid IN (%s)" % q, (wid, ts(), *ids))
+    elif accion == "importar":
+        from .core import add_activity
+        g = next(x for x in detected(conn, d) if x["id"] in ids)
+        hr = window_hr(conn, datetime.fromisoformat("%sT%s:00" % (d, g["inicio"])), datetime.fromisoformat("%sT%s:00" % (d, g["fin"])))
+        kc = data.get("kcal_netas")
+        if kc is None and hr and hr.get("kcal"):
+            kc = hr["kcal"]["propuesta"]
+        a = add_activity(conn, {"date": d, "type": data.get("tipo") or g["tipo"] if (data.get("tipo") or g["tipo"]) != "entreno" else "otro",
+                                "minutes": g["minutos"], "intensity": data.get("intensidad") or "normal", "kcal_net": kc,
+                                "description": data.get("titulo") or g["titulo"] or "Entreno del reloj"}, source)
+        with tx(conn, "sesion_importar", source, d, ref=sid, payload={"activity_id": a["id"]}):
+            conn.execute("UPDATE hc_sessions SET status=?, workout_id=NULL, resolved_at=? WHERE rowid IN (%s)" % q, ("importada:%d" % a["id"], ts(), *ids))
+    else:
+        raise ValidationError("Acción no válida: descartar, recuperar, asociar o importar")
+    return next(x for x in detected(conn, d) if x["id"] in ids)
+
+
+# ----------------------------------------------------------------- pulsaciones de un rato ---
+
+def _profile(conn, d):
+    from .core import settings, age_on, weight_for_energy
+    s = settings(conn)
+    kg = weight_for_energy(conn, d, s)[0]
+    age = age_on(s, d)
+    sex = (s.get("sexo") or "H").upper()[:1]
+    h = float(s["altura_cm"]) if s.get("altura_cm") not in (None, "") else 170
+    bmr = None if kg is None or age is None else 10 * kg + 6.25 * h - 5 * age + (5 if sex == "H" else -161)
+    hrmax = float(s["fc_max"]) if s.get("fc_max") not in (None, "") else (220 - age if age else 190)
+    return {"kg": kg, "age": age, "sex": sex, "bmr": bmr, "hrmax": hrmax}
+
+
+def keytel(hr, kg, age, sex):
+    """kcal/min BRUTAS según las pulsaciones (Keytel et al. 2005, sin VO₂máx)."""
+    if sex == "M":
+        return max(0.0, (-20.4022 + 0.4472 * hr - 0.1263 * kg + 0.074 * age) / 4.184)
+    return max(0.0, (-55.0969 + 0.6309 * hr + 0.1988 * kg + 0.2017 * age) / 4.184)
+
+
+def window_hr(conn, a, b, agent_kcal=None, sets=None):
+    """Pulsaciones entre a y b: muestras, cobertura, media/máx./mín., zonas, picos y gasto estimado por varias vías.
+    None si no hay pulsaciones suficientes (menos del 60 % de los minutos)."""
+    pts = [(_dt(r["start"]), r["value"], r["vmin"], r["vmax"]) for r in conn.execute(
+        "SELECT start, value, vmin, vmax FROM metric_samples WHERE kind='fc' AND start>=? AND start<=? ORDER BY start",
+        (a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S")))]
+    dur = _mins(a, b)
+    if not pts or dur < 3:
+        return None
+    mins = {int(_mins(a, t)) for t, *_ in pts}
+    cov = min(1.0, len(mins) / max(1, round(dur)))
+    if cov < 0.6:
+        return {"cobertura": round(cov, 2), "muestras": len(pts)}
+    p = _profile(conn, a.date().isoformat())
+    vals = [v for _, v, *_ in pts]
+    gaps = [(t2 - t1).total_seconds() for (t1, *_), (t2, *_) in zip(pts, pts[1:])]
+    top = max((mx if mx is not None else v) for _, v, _, mx in pts)
+    low = min((mn if mn is not None else v) for _, v, mn, _ in pts)
+    # Zonas: minutos en cada una (cada muestra vale hasta la siguiente, como mucho 2 min)
+    lims = [int(p["hrmax"] * f) for _, _, f in ZONES]
+    zt = [0.0] * len(ZONES)
+    for i, (t, v, *_) in enumerate(pts):
+        w = min(2.0, (gaps[i] / 60) if i < len(gaps) else 1.0)
+        k = max((j for j, l in enumerate(lims) if v >= l), default=None)
+        if k is not None:
+            zt[k] += w
+    zones = [{"zona": z, "nombre": n, "desde": lims[j], "hasta": (lims[j + 1] - 1) if j + 1 < len(lims) else int(p["hrmax"]),
+              "min": round(zt[j], 1)} for j, (z, n, _) in enumerate(ZONES)]
+    # Picos (cada esfuerzo): máximos locales que sobresalen ≥ 8 lpm de lo que hay alrededor
+    peaks = []
+    for i in range(1, len(vals) - 1):
+        if vals[i] >= vals[i - 1] and vals[i] > vals[i + 1]:
+            lo_ = min(vals[max(0, i - 3):i + 4])
+            if vals[i] - lo_ >= 8 and (not peaks or (pts[i][0] - pts[peaks[-1]][0]).total_seconds() >= 90):
+                peaks.append(i)
+    kc = None
+    if p["kg"] and p["age"] and p["bmr"]:
+        rest = p["bmr"] / 1440
+        gross = 0.0
+        for i, (t, v, *_) in enumerate(pts):
+            w = min(2.0, (gaps[i] / 60) if i < len(gaps) else 1.0)
+            gross += keytel(v, p["kg"], p["age"], p["sex"]) * w
+        gross *= dur / max(1, sum(min(2.0, g / 60) for g in gaps) + 1)  # a toda la duración
+        fc_net = max(0, gross - rest * dur)
+        # Lo que dice el propio reloj (registro de kcal de ese rato): son TOTALES (con el metabolismo), se pasan a netas
+        wr = None
+        for r in conn.execute("SELECT start, end, value, origin FROM metric_samples WHERE kind='kcal_totales' AND start<=? AND end>=?",
+                              (b.strftime("%Y-%m-%dT%H:%M:%S"), a.strftime("%Y-%m-%dT%H:%M:%S"))):
+            if (r["origin"] or "") in HEVY or not r["end"]:
+                continue
+            ra, rb = _dt(r["start"]), _dt(r["end"])
+            if _mins(max(a, ra), min(b, rb)) >= 0.8 * min(dur, _mins(ra, rb)) and _mins(ra, rb) >= 0.5 * dur:
+                wr = {"brutas": round(r["value"]), "netas": round(max(0, r["value"] - rest * _mins(ra, rb))), "min": round(_mins(ra, rb))}
+        ests = [x for x in (agent_kcal, fc_net, wr["netas"] if wr else None) if x is not None]
+        ests.sort()
+        prop = ests[len(ests) // 2] if len(ests) % 2 else sum(ests[len(ests) // 2 - 1:len(ests) // 2 + 1]) / 2
+        kc = {"agente": None if agent_kcal is None else round(agent_kcal), "pulso": round(fc_net), "pulso_brutas": round(gross),
+              "reloj": wr, "reposo_min": round(rest, 2), "propuesta": round(prop),
+              "regla": "mediana de las tres" if len(ests) == 3 else "media de las dos" if len(ests) == 2 else "la única"}
+    out = {"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "minutos": round(dur), "muestras": len(pts),
+           "cada_s": round(sorted(gaps)[len(gaps) // 2]) if gaps else None, "cobertura": round(cov, 2),
+           "media": round(sum(vals) / len(vals)), "max": round(top), "min": round(low), "fc_max_ref": int(p["hrmax"]),
+           "zonas": zones, "picos": [pts[i][0].strftime("%H:%M") for i in peaks], "kcal": kc,
+           "serie": [[t.strftime("%H:%M:%S"), round(v)] for t, v, *_ in pts]}
+    if sets:
+        out["series_trabajo"] = sets
+        out["cuadra"] = abs(len(peaks) - sets) <= max(1, round(0.15 * sets))
+    return out
+
+
+def workout_hr(conn, wid):
+    """Pulsaciones de un entreno: el rato del entreno (el de la sesión del reloj asociada si la hay, que es más exacto)."""
+    w = row(conn.execute("SELECT * FROM workouts WHERE id=? AND deleted_at IS NULL", (wid,)).fetchone())
+    if not w or not w["start_time"]:
+        return None
+    a = datetime.fromisoformat("%sT%s:00" % (w["date"], w["start_time"][:5]))
+    b = a + timedelta(minutes=w["duration_min"] or 60)
+    for g in detected(conn, w["date"]):
+        if g["workout_id"] == wid:
+            a = min(a, datetime.fromisoformat("%sT%s:00" % (w["date"], g["inicio"])))
+            b = max(b, datetime.fromisoformat("%sT%s:00" % (w["date"], g["fin"])))
+    ag = None
+    if w["activity_id"]:
+        r = conn.execute("SELECT kcal_net FROM activities WHERE id=? AND deleted_at IS NULL", (w["activity_id"],)).fetchone()
+        ag = r["kcal_net"] if r else None
+    sets = conn.execute("SELECT COUNT(*) FROM workout_sets s JOIN workout_exercises e ON e.id=s.exercise_id WHERE e.workout_id=? "
+                        "AND s.type<>'calentamiento'", (wid,)).fetchone()[0]
+    return window_hr(conn, a, b, ag, sets)
+
+
+def day_hr(conn, d):
+    """Pulsaciones del día entero (para la gráfica) y su resumen."""
+    pts = [[r["start"][11:16], round(r["value"])] for r in conn.execute(
+        "SELECT start, value FROM metric_samples WHERE kind='fc' AND substr(start,1,10)=? ORDER BY start", (d,))]
+    if not pts:
+        return None
+    rest = conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND substr(start,1,10)=? ORDER BY start DESC LIMIT 1", (d,)).fetchone()
+    v = [x[1] for x in pts]
+    return {"serie": pts, "media": round(sum(v) / len(v)), "max": max(v), "min": min(v), "reposo": round(rest[0]) if rest else None}
+
+
+# ----------------------------------------------------------------- sueño ---
+
+def _night_rows(conn, d):
+    """Registros de sueño que acaban ese día (la noche cuenta para el día en que te despiertas)."""
+    return rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND substr(COALESCE(end, start),1,10)=? ORDER BY start", (d,)))
+
+
+def sleep_night(conn, d, goal_min=None):
+    rs = _night_rows(conn, d)
+    if not rs:
+        return None
+    segs = []
+    for r in rs:
+        dd = json.loads(r["data"] or "{}")
+        if dd.get("stages"):
+            for s in dd["stages"]:
+                segs.append((STAGE.get(str(s.get("stage")), "light"), _dt(_local(s["start_time"])), _dt(_local(s["end_time"]))))
+        elif dd.get("stage") is not None:
+            segs.append((STAGE.get(str(dd["stage"]), "light"), _dt(r["start"]), _dt(r["end"] or r["start"])))
+        else:
+            segs.append(("light", _dt(r["start"]), _dt(r["end"] or r["start"])))
+    segs.sort(key=lambda x: x[1])
+    a, b = segs[0][1], max(x[2] for x in segs)
+    tot = {k: 0.0 for k in ("deep", "light", "rem", "awake")}
+    for k, s, e in segs:
+        tot[k] += _mins(s, e)
+    asleep = tot["deep"] + tot["light"] + tot["rem"]
+    wakes = sum(1 for k, s, e in segs if k == "awake" and s > a and e < b)
+    from .core import get_setting
+    goal = goal_min or float(get_setting(conn, "sueno_objetivo_min") or 450)
+
+    def avg(kind, lo=None):
+        r = conn.execute("SELECT AVG(value), MIN(value) FROM metric_samples WHERE kind=? AND start>=? AND start<=?",
+                         (kind, a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"))).fetchone()
+        return None if r[0] is None else {"media": round(r[0], 1), "min": round(r[1], 1)}
+    # Puntuación (0–100): duración frente al objetivo 45 · continuidad 25 · regularidad 20 · profundo + REM 10
+    p_dur = 45 * min(1.0, asleep / goal)
+    p_cont = 25 * max(0.0, 1 - max(0, wakes - 1) * 0.1 - max(0.0, tot["awake"] - 10) / 60)
+    prev = []
+    from .core import shift
+    for i in range(1, 15):
+        x = _night_rows(conn, shift(d, -i))
+        if x:
+            st = _dt(x[0]["start"])
+            prev.append(st.hour * 60 + st.minute + (1440 if st.hour < 12 else 0))
+    bed = a.hour * 60 + a.minute + (1440 if a.hour < 12 else 0)
+    dev = abs(bed - sorted(prev)[len(prev) // 2]) if len(prev) >= 3 else 0
+    p_reg = 20 * max(0.0, 1 - max(0, dev - 30) / 120)
+    dr = (tot["deep"] + tot["rem"]) / asleep if asleep else 0
+    p_q = 10 * min(1.0, dr / 0.4)
+    return {"fecha": d, "inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "dormido_min": round(asleep), "en_cama_min": round(_mins(a, b)),
+            "fases_min": {k: round(v) for k, v in tot.items()}, "despertares": wakes, "objetivo_min": round(goal),
+            "puntos": round(p_dur + p_cont + p_reg + p_q), "partes": {"duracion": round(p_dur), "continuidad": round(p_cont), "regularidad": round(p_reg), "fases": round(p_q)},
+            "desvio_hora_min": round(dev) if prev else None,
+            "segmentos": [[k, s.strftime("%H:%M"), e.strftime("%H:%M")] for k, s, e in segs],
+            "fc": avg("fc"), "hrv": avg("hrv"), "resp": avg("resp"), "spo2": avg("spo2")}
+
+
+def _local(iso):
+    from .core import _local_dt
+    return _local_dt(iso).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def sleep_goal_hint(conn):
+    """Lo que duermes cuando puedes alargar: media de las noches de viernes y sábado y de las que te levantas ≥ 1 h más
+    tarde de lo normal (sin saber si había alarma, son las que más se parecen a dormir lo que pide el cuerpo)."""
+    from .core import today, shift
+    t, nights = today(), []
+    for i in range(1, 91):
+        n = sleep_night(conn, shift(t, -i), goal_min=450)
+        if n:
+            nights.append((shift(t, -i), n))
+    if len(nights) < 5:
+        return None
+    wake = lambda n: int(n["fin"][:2]) * 60 + int(n["fin"][3:])
+    med = sorted(wake(n) for _, n in nights)[len(nights) // 2]
+    free = [n for d, n in nights if datetime.fromisoformat(d).weekday() in (5, 6) or wake(n) >= med + 60]
+    if len(free) < 3:
+        return None
+    m = sum(n["dormido_min"] for n in free) / len(free)
+    return {"min": int(round(m / 5) * 5), "noches": len(free)}
+
+
+# ----------------------------------------------------------------- día a día con el reloj ---
+
+def neat_hint(conn, d, en):
+    """Día a día recomendado: las kcal activas del reloj de ese día menos lo que ya contamos aparte (pasos y entrenos),
+    pasado al nivel más cercano. None si no hay kcal activas del reloj del día entero."""
+    r = conn.execute("SELECT SUM(value) FROM metric_samples WHERE kind='kcal_activas' AND substr(start,1,10)=?", (d,)).fetchone()[0]
+    if r is None:
+        return None
+    from .core import NEAT_LEVELS
+    # De las kcal activas del reloj se quita lo que ya contamos aparte: los pasos y los entrenos (de estos, lo que dice el propio reloj
+    # si lo midió él, para no restar una cosa medida de una forma a otra medida de otra)
+    ex = 0.0
+    for w in rows(conn.execute("SELECT id FROM workouts WHERE date=? AND deleted_at IS NULL AND start_time IS NOT NULL", (d,))):
+        x = workout_hr(conn, w["id"]) or {}
+        k = (x.get("kcal") or {})
+        ex += (k.get("reloj") or {}).get("netas") or k.get("agente") or 0
+    if not ex:
+        ex = en.get("exercise_kcal_raw") or 0
+    rest_ = max(0.0, r - (en.get("steps_kcal_raw") or 0) - ex)
+    f = en.get("neat_factor") or 1
+    lvl = min(NEAT_LEVELS, key=lambda x: abs(x[2] * f - rest_))
+    return {"nivel": lvl[0], "nombre": lvl[1], "kcal": round(lvl[2] * f), "reloj_activas": round(r), "resto": round(rest_)}

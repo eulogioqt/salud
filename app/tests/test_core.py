@@ -722,8 +722,11 @@ class TestIphoneConduit(Base):
         hc = IOS.to_hc(p, "2026-11-09")
         self.assertEqual(len(hc["steps"]), 3)  # sin lo de 2017
         r = core.ingest_health(self.conn, hc, "movil")
-        # 9 h: solo el iPhone (800); 10 h: iPhone 200 y la pulsera 999 cuentan los mismos pasos → el mayor, no la suma
+        # 9 h: solo el iPhone (800); 10 h: iPhone 200 y la pulsera 999 cuentan los mismos pasos → la pulsera, no la suma
         self.assertEqual(r["dias"][0]["pasos"], 800 + 999)
+        # aunque el iPhone cuente más en una hora, si el reloj tiene pasos esa hora, manda el reloj
+        core.ingest_health(self.conn, {"steps": [{"start_time": "2026-11-12T11:30:00+01:00", "end_time": "2026-11-12T11:40:00+01:00", "count": 5000, "origin": "ip", "phone": True}]}, "movil")
+        self.assertEqual(core.get_day_row(self.conn, "2026-11-12")["steps"], 800 + 999)
         bm = self.conn.execute("SELECT weight_kg, fat_pct FROM body_metrics WHERE deleted_at IS NULL").fetchone()
         self.assertAlmostEqual(bm["weight_kg"], 57.2); self.assertAlmostEqual(bm["fat_pct"], 20.7)
         se = self.conn.execute("SELECT type, title, duration_s FROM hc_sessions").fetchone()
@@ -914,3 +917,47 @@ class TestMetricasYSesiones(Base):
         self.assertEqual(api.dispatch(self.conn, "GET", "/api/templates/%d" % t["id"], {}, {})["name"], "Táper de arroz")
         api.dispatch(self.conn, "DELETE", "/api/templates/%d" % t["id"], {}, {})
         self.assertNotIn(t["id"], [x["id"] for x in api.dispatch(self.conn, "GET", "/api/templates", {}, {})["templates"]])
+
+
+class TestRelojEntrenosYSueno(Base):
+    def test_detectados_descartar_asociar_importar(self):
+        from salud import watch as W
+        d = "2026-11-17"
+        core._ensure_day(self.conn, d)
+        p = {"exercise": [{"type": "70", "start_time": d + "T09:30:00+01:00", "end_time": d + "T10:40:00+01:00", "metadata": {"data_origin": "com.hevy", "id": "h"}, "title": "Pierna"},
+                          {"type": "0", "start_time": d + "T09:31:00+01:00", "end_time": d + "T10:38:00+01:00", "metadata": {"data_origin": "com.huami", "id": "r"}},
+                          {"type": "70", "start_time": d + "T18:45:00+01:00", "end_time": d + "T18:58:00+01:00", "metadata": {"data_origin": "com.huami", "id": "x"}}]}
+        core.ingest_health(self.conn, p, "movil")
+        g = W.detected(self.conn, d)
+        self.assertEqual(len(g), 2)  # Hevy + reloj de la mañana = uno
+        self.assertEqual([x["estado"] for x in g], ["pendiente", "pendiente"])
+        W.resolve(self.conn, g[1]["id"], "descartar")
+        core.ingest_health(self.conn, p, "movil")  # vuelve a llegar: sigue descartado
+        self.assertEqual(W.detected(self.conn, d)[1]["estado"], "descartada")
+        self.assertEqual(len(W.pending(self.conn, 30)), 0 if core.today() < d else len(W.pending(self.conn, 30)))
+        wid = self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "09:30", 70, "Pierna")).lastrowid
+        self.assertEqual(W.detected(self.conn, d)[0]["estado"], "asociada")
+        self.assertEqual(W.detected(self.conn, d)[0]["workout_id"], wid)
+        W.resolve(self.conn, g[1]["id"], "recuperar")
+        x = W.resolve(self.conn, g[1]["id"], "importar", {"kcal_netas": 80})
+        self.assertEqual(x["estado"], "importada")
+        self.assertEqual(self.conn.execute("SELECT kcal_net FROM activities WHERE date=?", (d,)).fetchone()[0], 80)
+
+    def test_pulsaciones_y_sueno(self):
+        from salud import watch as W
+        from datetime import datetime
+        core.set_setting(self.conn, "fecha_nacimiento", "2003-04-30")
+        core.set_setting(self.conn, "altura_cm", "185"); core.set_setting(self.conn, "sexo", "H"); core.set_setting(self.conn, "peso_estimado_kg", "82")
+        hr = [{"time": "2026-11-29T11:%02d:00+01:00" % m, "avg": 100 + (m % 10) * 6, "metadata": {"id": "h%d" % m}} for m in range(0, 60)]
+        sl = [{"session_end_time": "2026-11-29T09:00:00+01:00", "duration_seconds": 7 * 3600,
+               "stages": [{"stage": "4", "start_time": "2026-11-29T02:00:00+01:00", "end_time": "2026-11-29T05:00:00+01:00"},
+                          {"stage": "5", "start_time": "2026-11-29T05:00:00+01:00", "end_time": "2026-11-29T06:00:00+01:00"},
+                          {"stage": "6", "start_time": "2026-11-29T06:00:00+01:00", "end_time": "2026-11-29T09:00:00+01:00"}], "metadata": {"id": "s"}}]
+        core.ingest_health(self.conn, {"heart_rate": hr, "sleep": sl, "total_calories": [{"calories": 600, "start_time": "2026-11-29T11:00:00+01:00", "end_time": "2026-11-29T11:59:00+01:00", "metadata": {"data_origin": "reloj"}}]}, "movil")
+        x = W.window_hr(self.conn, datetime(2026, 11, 29, 11, 0), datetime(2026, 11, 29, 11, 59), agent_kcal=400)
+        self.assertEqual(x["muestras"], 60); self.assertEqual(x["max"], 154); self.assertEqual(x["fc_max_ref"], 197)
+        self.assertEqual(x["kcal"]["regla"], "mediana de las tres")
+        self.assertLess(x["kcal"]["reloj"]["netas"], 600)  # las del reloj son totales: se les quita el reposo
+        n = W.sleep_night(self.conn, "2026-11-29")
+        self.assertEqual((n["inicio"], n["fin"], n["dormido_min"]), ("02:00", "09:00", 420))
+        self.assertEqual(n["fases_min"]["deep"], 60)
