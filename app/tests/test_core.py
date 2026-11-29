@@ -720,9 +720,10 @@ class TestIphoneConduit(Base):
             {"hkTypeId": "HKWorkoutTypeIdentifier", "samples": [{"uuid": "7", "startUnixMs": ms("2026-11-12T18:00:00"), "endUnixMs": ms("2026-11-12T19:30:00"),
                 "source": {"name": "Hevy", "bundleId": "com.hevyapp.hevy"}, "workout": {"activityType": "traditionalStrengthTraining", "durationSeconds": 5400, "brandName": "Pierna"}}]}]}
         hc = IOS.to_hc(p, "2026-11-09")
-        self.assertEqual(len(hc["steps"]), 2)  # sin la otra app ni lo de 2017
+        self.assertEqual(len(hc["steps"]), 3)  # sin lo de 2017
         r = core.ingest_health(self.conn, hc, "movil")
-        self.assertEqual(r["dias"][0]["pasos"], 1000)
+        # 9 h: solo el iPhone (800); 10 h: iPhone 200 y la pulsera 999 cuentan los mismos pasos → el mayor, no la suma
+        self.assertEqual(r["dias"][0]["pasos"], 800 + 999)
         bm = self.conn.execute("SELECT weight_kg, fat_pct FROM body_metrics WHERE deleted_at IS NULL").fetchone()
         self.assertAlmostEqual(bm["weight_kg"], 57.2); self.assertAlmostEqual(bm["fat_pct"], 20.7)
         se = self.conn.execute("SELECT type, title, duration_s FROM hc_sessions").fetchone()
@@ -868,3 +869,48 @@ class TestPasosEnEntreno(unittest.TestCase):
         T.create_workout(self.conn, {"date": d, "start_time": "20:00", "title": "Correr", "duration_min": 40, "activity_type": "carrera",
                                      "exercises": [{"name": "Correr", "kind": "cardio", "sets": [{"distance_m": 5000, "seconds": 1500}]}]}, "test")
         self.assertEqual(core.energy(self.conn, d)["steps_in_activities"], 0)
+
+
+class TestMetricasYSesiones(Base):
+    def test_guarda_metricas_del_reloj(self):
+        o = {"data_origin": "com.huami.watch.hmwatchmanager"}
+        p = {"steps": [], "heart_rate": [{"time": "2026-11-28T17:49:00+01:00", "avg": 71, "min": 70, "max": 74, "bpm": 71, "metadata": dict(o, id="a")},
+                                        {"time": "2026-11-28T17:51:00+01:00", "avg": 90, "min": 90, "max": 90, "bpm": 90, "metadata": dict(o, id="b")}],
+             "active_calories": [{"calories": 81.0, "start_time": "2026-11-28T00:00:00+01:00", "end_time": "2026-11-29T00:00:00+01:00"}],
+             "sleep": [{"start_time": "2026-11-28T00:30:00+01:00", "end_time": "2026-11-28T08:00:00+01:00", "stages": [{"stage": "deep"}]}],
+             "algo_nuevo": [{"time": "2026-11-28T10:00:00+01:00", "valor": 3}]}
+        r = core.ingest_health(self.conn, p, "movil")
+        self.assertEqual(r["metricas"], {"fc": 2, "kcal_activas": 1, "sueno": 1, "algo_nuevo": 1})
+        # vuelve a llegar el total del día, ya más alto: se sustituye
+        p["active_calories"][0]["calories"] = 120.0
+        core.ingest_health(self.conn, p, "movil")
+        v = self.conn.execute("SELECT value FROM metric_samples WHERE kind='kcal_activas'").fetchall()
+        self.assertEqual([x[0] for x in v], [120.0])
+        sl = self.conn.execute("SELECT value, data FROM metric_samples WHERE kind='sueno'").fetchone()
+        self.assertEqual(sl["value"], 7.5 * 3600); self.assertIn("deep", sl["data"])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM metric_samples WHERE kind='fc'").fetchone()[0], 2)
+
+    def test_aviso_por_entreno_no_por_dia(self):
+        d = "2026-11-17"
+        core._ensure_day(self.conn, d)
+        for a, b, org in (("09:30", "10:40", "com.hevy"), ("09:31", "10:39", "com.huami"), ("19:00", "20:00", "com.huami")):
+            self.conn.execute("INSERT INTO hc_sessions(start, end, type, duration_s, origin) VALUES(?,?,?,?,?)",
+                              (d + "T" + a + ":00", d + "T" + b + ":00", "70", 3600, org))
+        self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "09:30", 70, "Pierna"))
+        s = core.hc_sessions(self.conn, d)
+        self.assertEqual([x["registrada"] for x in s], [True, True, False])  # el de la tarde falta aunque haya otro subido
+
+    def test_rutas(self):
+        from salud import api
+        with self.assertRaises(api.ApiError) as e:
+            api.dispatch(self.conn, "PUT", "/api/recipes/abc", {}, {})
+        self.assertIn("GET|PUT|DELETE /api/templates/<id>", e.exception.message)
+        f = core.create_food(self.conn, {"name": "Arroz", "portions": [{"label": "100 g", "amount": 100, "unit": "g", "kcal": 350, "is_default": 1}]})
+        t = api.dispatch(self.conn, "POST", "/api/templates", {}, {"name": "Táper", "items": [{"food_id": f["id"], "unit_key": "g", "quantity": 80},
+                                                                                              {"food_id": f["id"], "unit_key": "g", "quantity": 20}]})
+        g = api.dispatch(self.conn, "GET", "/api/recipes/%d" % t["id"], {}, {})
+        self.assertEqual(g["name"], "Táper")
+        api.dispatch(self.conn, "PUT", "/api/recipes/%d" % t["id"], {}, {"name": "Táper de arroz"})
+        self.assertEqual(api.dispatch(self.conn, "GET", "/api/templates/%d" % t["id"], {}, {})["name"], "Táper de arroz")
+        api.dispatch(self.conn, "DELETE", "/api/templates/%d" % t["id"], {}, {})
+        self.assertNotIn(t["id"], [x["id"] for x in api.dispatch(self.conn, "GET", "/api/templates", {}, {})["templates"]])

@@ -337,6 +337,24 @@ MIGRATIONS = [
         SELECT t.id, ri.food_id, ri.unit_key, ri.quantity, ri.sort FROM recipe_items ri JOIN templates t ON t.from_recipe=ri.recipe_id;
     UPDATE foods SET hidden=1 WHERE kind='receta' AND deleted=0;
     """,
+    # v21 — pasos por origen (iPhone y pulsera escriben los mismos pasos en Apple Salud: por cada hora cuenta el que más
+    # tenga, no la suma) y métricas del reloj (pulsaciones, sueño, SpO2, HRV, kcal del reloj…) tal como llegan
+    """
+    CREATE TABLE step_buckets_v21(start TEXT NOT NULL, end TEXT, steps INTEGER NOT NULL, received_at TEXT,
+        origin TEXT NOT NULL DEFAULT '', PRIMARY KEY(start, origin));
+    INSERT INTO step_buckets_v21(start, end, steps, received_at) SELECT start, end, steps, received_at FROM step_buckets;
+    DROP TABLE step_buckets;
+    ALTER TABLE step_buckets_v21 RENAME TO step_buckets;
+    CREATE VIEW steps_v AS
+        WITH h AS (SELECT substr(start,1,13) AS hr, origin AS o, SUM(steps) AS n FROM step_buckets GROUP BY hr, origin),
+             w AS (SELECT hr, o FROM h h1 WHERE n=(SELECT MAX(n) FROM h h2 WHERE h2.hr=h1.hr) GROUP BY hr)
+        SELECT b.start, b.end, b.steps, b.received_at, b.origin FROM step_buckets b
+        JOIN w ON substr(b.start,1,13)=w.hr AND b.origin=w.o;
+    CREATE TABLE metric_samples(
+        key TEXT PRIMARY KEY, kind TEXT NOT NULL, start TEXT NOT NULL, end TEXT,
+        value REAL, vmin REAL, vmax REAL, origin TEXT, data TEXT, received_at TEXT);
+    CREATE INDEX idx_metric_kind_start ON metric_samples(kind, start);
+    """,
 ]
 
 

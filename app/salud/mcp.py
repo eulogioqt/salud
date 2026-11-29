@@ -13,6 +13,14 @@ PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 VERSION = "1.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+def _routes():
+    try:
+        from . import api as _a
+    except ImportError:
+        import api as _a
+    return [r for r in _a.route_list() if "/hooks/" not in r]
+
+
 INSTRUCTIONS = """Salud: seguimiento personal de comidas, peso, pasos y entrenos (web https://salud.eulogioqt.com). Estás conectado a la cuenta de UNA persona.
 
 AL EMPEZAR cualquier tarea de salud: llama a `leer_contexto` (objetivos, perfil, cómo quiere usarlo y estilo de respuesta) y síguelo.
@@ -37,6 +45,7 @@ Reglas:
 - Recetas: si apunta algo de varios alimentos que parece de siempre y no venía de una receta, pregúntale una vez al final: «¿lo guardo como receta? La próxima vez bastará con decirme su nombre». Si dice que sí, créala con `api` POST /api/templates {name, meal, servings, items:[{food_id, unit_key, quantity}]} (`servings` = raciones que salen con esas cantidades, si es un plato para varios; ingredientes en crudo) y dibújale su ilustración. Cuando nombre una receta, usa `comida_habitual` (con `raciones` si salen varias, y `cambios` si esta vez varía algo) en vez de volver a estimarla.
 - Aceite: una línea más en la comida (chorrito ≈ 8 g, cucharada ≈ 10 g; plancha/salteado cuenta 100 %, fritura ~10–15 % del peso del alimento).
 - Lo que se toma por unidad (lata, yogur…) va por unidad; lo demás por peso. Recetas con ingredientes en crudo.
+- API: usa primero las herramientas; `api` solo para lo demás y SOLO con las rutas de su descripción (no existen otras: nada de rutas deducidas por analogía). Editar una receta: GET /api/templates/<id> y PUT /api/templates/<id> con los campos que cambian (items:[{food_id, unit_key, quantity}] sustituye todos los ingredientes). Si una ruta da 404, la respuesta trae la lista completa: elige de ahí.
 - Fechas en hora de Madrid; si es de otro día, pasa `fecha`.
 - «Cierra el día»: `revisar_dia`, di solo lo que falta de verdad (los pasos deben estar siempre, aunque sean 0; cómo fue el día es obligatorio para cerrar: si no lo ha dicho, pregúntalo en la misma frase y guárdalo con `como_fue_el_dia`), pregunta si cierra igualmente y, tras `cerrar_dia`, da un resumen compacto. Los días cerrados no se tocan salvo que pida `reabrir_dia`.
 - Historial de Hevy: que exporte el CSV (Hevy → Perfil → Ajustes → Exportar e importar datos → Exportar entrenos) y lo suba en la web (menú → Primeros pasos, o Entreno → Importar) o te lo adjunte para `importar_hevy`.
@@ -293,7 +302,8 @@ TOOLS = [
      "portions:[{label, amount, unit g|ml|ud, kcal, protein_g, carbs_g, fat_g, quality etiqueta|estimacion, is_default}]} · "
      "PUT /api/foods/<id> · POST /api/recipes {name, recipe_servings, recipe_cooked_weight_g, items:[{food_id, unit_key, quantity}]} · "
      "POST /api/templates {name, meal, items:[...]} · POST /api/targets: fijo {valid_from, mode: fijo, kcal, protein_g, fat_min_g, fat_max_g} o según el gasto {valid_from, mode: gasto, kcal_offset (−300 = déficit de 300), protein_per_kg, fat_min_pct, fat_max_pct} (POST /api/targets/preview para ver cómo quedaría) · GET|PUT /api/settings · "
-     "PUT /api/exercise-settings {name, equipment, machine_kg, load_ratio, unilateral, sl_slug}.",
+     "PUT /api/exercise-settings {name, equipment, machine_kg, load_ratio, unilateral, sl_slug} · recetas: GET /api/templates (lista), GET|PUT|DELETE /api/templates/<id> (PUT con items:[...] sustituye los ingredientes; /api/recipes/<id> es lo mismo). "
+     "SOLO EXISTEN ESTAS RUTAS (no inventes otras; cualquier otra devuelve 404 con esta lista): " + "; ".join(_routes()) + ".",
      _o({"metodo": {"type": "string", "enum": ["GET", "POST", "PUT", "DELETE"]}, "ruta": U, "cuerpo": {"type": "object"}}, ["metodo", "ruta"]), _api, False),
     ("guia_ilustraciones", "Estilo de la casa para dibujar ilustraciones SVG de platos y comidas habituales (con un ejemplo). Léela antes de dibujar.",
      _o({}), None, True),

@@ -42,7 +42,22 @@ def dispatch(conn, method, path, query=None, body=None, source="web"):
                 raise ApiError(400, str(e))
             except KeyError as e:
                 raise ApiError(400, "Falta el campo %s" % e)
-    raise ApiError(404, "Ruta no encontrada: %s %s" % (method, path))
+    raise ApiError(404, "La ruta %s %s no existe. No hay más rutas que estas: %s" % (method, path, "; ".join(route_list())))
+
+
+def _pretty(rx):
+    t = rx.pattern[1:-1]
+    t = t.replace(r"(\d{4}-\d{2}-\d{2})", "<fecha>").replace(r"(\d+)", "<id>").replace(r"(\w+)", "<clave>")
+    t = t.replace("([a-z0-9_-]{1,40})", "<clave>").replace("(favorite|hidden|deleted)", "favorite|hidden|deleted")
+    return t
+
+
+def route_list():
+    """Todas las rutas que existen, agrupadas por ruta: «GET|PUT /api/settings»."""
+    seen = {}
+    for m, rx, fn in ROUTES:
+        seen.setdefault(_pretty(rx), []).append(m)
+    return ["%s %s" % ("|".join(ms), p) for p, ms in seen.items()]
 
 
 def _bool(v):
@@ -126,9 +141,45 @@ def _tpl_new(c, q, b, s):
     return core.create_template(c, b, s)
 
 
+@route("GET", r"/api/templates")
+def _tpl_list(c, q, b, s):
+    return {"templates": core.list_templates(c, q.get("ocultas") in ("1", "true"))}
+
+
+@route("GET", r"/api/templates/(\d+)")
+def _tpl_get(c, q, b, s, tid):
+    return core.get_template(c, int(tid))
+
+
 @route("PUT", r"/api/templates/(\d+)")
 def _tpl_upd(c, q, b, s, tid):
     return core.update_template(c, int(tid), b, s)
+
+
+@route("DELETE", r"/api/templates/(\d+)")
+def _tpl_del(c, q, b, s, tid):
+    return core.update_template(c, int(tid), {"deleted": 1}, s)
+
+
+# «Receta» y «comida habitual» son lo mismo: /api/recipes es otro nombre de /api/templates
+@route("GET", r"/api/recipes")
+def _rec_list(c, q, b, s):
+    return _tpl_list(c, q, b, s)
+
+
+@route("GET", r"/api/recipes/(\d+)")
+def _rec_get(c, q, b, s, tid):
+    return _tpl_get(c, q, b, s, tid)
+
+
+@route("PUT", r"/api/recipes/(\d+)")
+def _rec_upd(c, q, b, s, tid):
+    return _tpl_upd(c, q, b, s, tid)
+
+
+@route("DELETE", r"/api/recipes/(\d+)")
+def _rec_del(c, q, b, s, tid):
+    return _tpl_del(c, q, b, s, tid)
 
 
 @route("POST", r"/api/templates/(\d+)/apply")

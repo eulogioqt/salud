@@ -6,7 +6,9 @@ La app «Conduit Health Sync» manda lotes así (JSON):
                 "samples": [{"uuid", "startUnixMs", "endUnixMs", "source": {"name", "bundleId", "productType"},
                              "quantity": {"value", "unit"}  |  "workout": {"activityType", "durationSeconds", "totalEnergyKcal", "brandName"}}]}]}
 Se traduce a lo que ya entiende `core.ingest_health` (pasos por tramos, medidas de la báscula y sesiones de ejercicio),
-así a la web le da igual de qué móvil venga. Lo que no usamos (pisos, distancia, energía, altura, IMC…) se ignora.
+así a la web le da igual de qué móvil venga. Los pasos van con su origen (iPhone, Apple Watch, pulsera de Zepp…):
+cada uno cuenta los mismos pasos, así que por cada hora se usa el que más tenga (no la suma). Pulsaciones, sueño,
+energía, distancia, SpO2, HRV… pasan como métricas.
 """
 from __future__ import annotations
 
@@ -19,6 +21,18 @@ BODY = {QT + "BodyMass": ("weight", "kilograms", lambda v, u: v * (0.45359237 if
         QT + "BodyFatPercentage": ("body_fat", "percentage", lambda v, u: v * 100 if v <= 1 else v),
         QT + "LeanBodyMass": ("lean_body_mass", "kilograms", lambda v, u: v * (0.45359237 if u == "lb" else 1)),
         QT + "BasalBodyTemperature": None}
+
+
+# Métricas: tipo de Apple Salud → (lista con el formato de HC Webhook, campo, conversión)
+METRICS = {QT + "HeartRate": ("heart_rate", "bpm", None), QT + "RestingHeartRate": ("resting_heart_rate", "bpm", None),
+           QT + "HeartRateVariabilitySDNN": ("heart_rate_variability", "sdnn", None),
+           QT + "OxygenSaturation": ("oxygen_saturation", "percentage", lambda v: v * 100 if v <= 1 else v),
+           QT + "RespiratoryRate": ("respiratory_rate", "rate", None), QT + "DistanceWalkingRunning": ("distance", "meters", None),
+           QT + "ActiveEnergyBurned": ("active_calories", "calories", None), QT + "BasalEnergyBurned": ("basal_energy", "calories", None),
+           QT + "VO2Max": ("vo2_max", "vo2_max", None), QT + "FlightsClimbed": ("floors_climbed", "floors", None),
+           QT + "BodyTemperature": ("body_temperature", "temperature", None), QT + "BasalBodyTemperature": ("basal_body_temperature", "temperature", None)}
+SLEEP = {0: "en_cama", 1: "dormido", 2: "despierto", 3: "ligero", 4: "profundo", 5: "rem"}
+FLOW = {1: "sin_especificar", 2: "ligero", 3: "medio", 4: "abundante", 5: "nada"}
 
 
 def is_conduit(payload):
@@ -53,10 +67,9 @@ def to_hc(payload, since=None):
             q = s.get("quantity") or {}
             if t == QT + "StepCount":
                 # Solo los que cuenta el propio iPhone (o el reloj): otras apps que escriben pasos los duplicarían
-                if not str(src.get("bundleId") or "").startswith("com.apple."):
-                    continue
                 try:
-                    out["steps"].append({"start_time": _iso(start), "end_time": _iso(end), "count": int(round(float(q["value"])))})
+                    out["steps"].append({"start_time": _iso(start), "end_time": _iso(end), "count": int(round(float(q["value"]))),
+                                         "origin": _origin(src)})
                 except (KeyError, ValueError, TypeError):
                     pass
             elif BODY.get(t):
@@ -65,12 +78,39 @@ def to_hc(payload, since=None):
                     out.setdefault(lst, []).append({"time": _iso(start), key: round(conv(float(q["value"]), q.get("unit")), 3)})
                 except (KeyError, ValueError, TypeError):
                     pass
+            elif t in METRICS:
+                lst, key, conv = METRICS[t]
+                try:
+                    v = float(q["value"])
+                    out.setdefault(lst, []).append({"start_time": _iso(start), "end_time": _iso(end), key: conv(v) if conv else v,
+                                                    "origin": _origin(src), "metadata": {"id": s.get("uuid")}})
+                except (KeyError, ValueError, TypeError):
+                    pass
+            elif t == "HKCategoryTypeIdentifierSleepAnalysis":
+                out.setdefault("sleep", []).append({"start_time": _iso(start), "end_time": _iso(end), "stage": SLEEP.get(_cat(s), _cat(s)),
+                                                    "origin": _origin(src), "metadata": {"id": s.get("uuid")}})
+            elif t == "HKCategoryTypeIdentifierMenstrualFlow":
+                out.setdefault("menstruation_flow", []).append({"start_time": _iso(start), "flow": FLOW.get(_cat(s), _cat(s)), "origin": _origin(src),
+                                                                "metadata": {"id": s.get("uuid")}})
             elif t == "HKWorkoutTypeIdentifier":
                 w = s.get("workout") or {}
                 out["exercise"].append({"start_time": _iso(start), "end_time": _iso(end), "type": _snake(w.get("activityType")),
                                         "duration_seconds": w.get("durationSeconds") or (end - start) / 1000,
                                         "title": w.get("brandName"), "metadata": {"data_origin": src.get("bundleId") or src.get("name")}})
     return out
+
+
+def _cat(s):
+    v = s.get("value", (s.get("category") or {}).get("value") if isinstance(s.get("category"), dict) else s.get("category"))
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return v
+
+
+def _origin(src):
+    """com.apple.health.<id del aparato> (iPhone / Apple Watch) o el bundle de la app (HM.wristband = Zepp…)."""
+    return str(src.get("bundleId") or src.get("name") or "")[:60]
 
 
 def counts(hc):

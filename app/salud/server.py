@@ -119,8 +119,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _client_ip(self):
         ip = self.client_address[0]
-        if ip in ("127.0.0.1", "::1"):  # detrás de nginx
-            ip = (self.headers.get("X-Forwarded-For") or ip).split(",")[0].strip()
+        if ip in ("127.0.0.1", "::1"):  # detrás de nginx: X-Real-IP la pone nginx ($remote_addr); X-Forwarded-For lo puede inventar el cliente
+            ip = (self.headers.get("X-Real-IP") or ip).strip()
         return ip
 
     def _ctx(self):

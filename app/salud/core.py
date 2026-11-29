@@ -409,7 +409,7 @@ def _hourly_days(conn, days):
     """De esos días, los que tienen pasos por tramos cortos (no solo el total del día)."""
     if not days:
         return []
-    q = ("SELECT substr(start,1,10) d FROM step_buckets WHERE substr(start,1,10) IN (%s) AND (julianday(end)-julianday(start))*24 <= 3 "
+    q = ("SELECT substr(start,1,10) d FROM steps_v WHERE substr(start,1,10) IN (%s) AND (julianday(end)-julianday(start))*24 <= 3 "
          "GROUP BY 1 HAVING COUNT(*) >= 4" % ",".join("?" * len(days)))
     return [r[0] for r in conn.execute(q, days)]
 
@@ -417,7 +417,7 @@ def _hourly_days(conn, days):
 def _steps_after(conn, d, t):
     """Pasos de ese día a partir de la hora t (horas con decimales); un tramo partido cuenta la parte proporcional."""
     n = 0.0
-    for r in conn.execute("SELECT start, end, steps FROM step_buckets WHERE substr(start,1,10)=?", (d,)):
+    for r in conn.execute("SELECT start, end, steps FROM steps_v WHERE substr(start,1,10)=?", (d,)):
         a = int(r["start"][11:13]) + int(r["start"][14:16]) / 60
         b = (int(r["end"][11:13]) + int(r["end"][14:16]) / 60) if r["end"] and r["end"][:10] == d else 24.0
         if b <= t:
@@ -451,7 +451,7 @@ def step_projection(conn, d):
     if steps is None:
         res.update(mode="media", steps=mean)
         return res
-    last = conn.execute("SELECT MAX(end) FROM step_buckets WHERE substr(start,1,10)=? AND (julianday(end)-julianday(start))*24 <= 3", (d,)).fetchone()[0]
+    last = conn.execute("SELECT MAX(end) FROM steps_v WHERE substr(start,1,10)=? AND (julianday(end)-julianday(start))*24 <= 3", (d,)).fetchone()[0]
     if last and last[:10] == d:
         t = int(last[11:13]) + int(last[14:16]) / 60
     else:
@@ -1391,7 +1391,7 @@ def energy(conn, d, intake_kcal=None, day=None, acts=None, raw=False):
             x["run_km" if run else "walk_km"] += r["dist"] / 1000
             x["steps"] += r["dist"] / (stride_m * (1.45 if run else 1))
         # Si el móvil manda los pasos por tramos, nunca más de los que contó durante el entreno (si no lo llevabas encima, 0)
-        bk = rows(conn.execute("SELECT start, end, steps FROM step_buckets WHERE substr(start,1,10)=? AND (julianday(end)-julianday(start))*24 <= 1.01", (d,)))
+        bk = rows(conn.execute("SELECT start, end, steps FROM steps_v WHERE substr(start,1,10)=? AND (julianday(end)-julianday(start))*24 <= 1.01", (d,)))
         def _recorded(x):
             if not bk or not x["start_time"] or not x["duration_min"]:
                 return None
@@ -2080,6 +2080,7 @@ def ingest_health(conn, payload, source="health"):
     days, n = set(), 0
     ev = {"steps": len(recs), "app": payload.get("app_version")}
     with tx(conn, "health_sync", source, payload=ev):
+        met = {} if "reloj" in off else ingest_metrics(conn, payload)
         for r in recs:
             try:
                 start, end, cnt = _local_dt(r["start_time"]), _local_dt(r.get("end_time") or r["start_time"]), int(r["count"])
@@ -2092,14 +2093,15 @@ def ingest_health(conn, payload, source="health"):
                 # llegan tramos cortos (15–60 min): fuera los totales del día que hubiera (resolución «diaria») para no sumar dos veces
                 conn.execute("DELETE FROM step_buckets WHERE substr(start,1,10)=? AND start<>? AND "
                              "(julianday(end)-julianday(start))*24 > 3", (key[:10], key))
-            conn.execute("INSERT INTO step_buckets(start, end, steps, received_at) VALUES(?,?,?,?) "
-                         "ON CONFLICT(start) DO UPDATE SET end=excluded.end, steps=excluded.steps, received_at=excluded.received_at",
-                         (key, end.strftime("%Y-%m-%dT%H:%M:%S"), cnt, ts()))
+            org = str(r.get("origin") or ((r.get("metadata") or {}).get("data_origin")) or "")[:60]
+            conn.execute("INSERT INTO step_buckets(start, end, steps, received_at, origin) VALUES(?,?,?,?,?) "
+                         "ON CONFLICT(start, origin) DO UPDATE SET end=excluded.end, steps=excluded.steps, received_at=excluded.received_at",
+                         (key, end.strftime("%Y-%m-%dT%H:%M:%S"), cnt, ts(), org))
             days.add(key[:10])
             n += 1
         out = []
         for d in sorted(days):
-            tot = conn.execute("SELECT SUM(steps) FROM step_buckets WHERE substr(start,1,10)=?", (d,)).fetchone()[0] or 0
+            tot = conn.execute("SELECT SUM(steps) FROM steps_v WHERE substr(start,1,10)=?", (d,)).fetchone()[0] or 0
             st = conn.execute("SELECT status FROM days WHERE date=?", (d,)).fetchone()
             if st and st["status"] == "cerrado":
                 out.append({"fecha": d, "pasos": int(tot), "guardado": False, "motivo": "día cerrado"})
@@ -2114,7 +2116,72 @@ def ingest_health(conn, payload, source="health"):
             ev["bascula"] = nb
         if ses:
             ev["sesiones"] = ses
-    return {"ok": True, "tramos": n, "dias": out, "bascula": body, "sesiones": ses}
+        if met:
+            ev["metricas"] = met
+    return {"ok": True, "tramos": n, "dias": out, "bascula": body, "sesiones": ses, "metricas": met}
+
+
+# Métricas del reloj y del móvil (Health Connect / Apple Salud): se guardan tal como llegan, una fila por registro
+# (se sustituye si vuelve a llegar el mismo). value = el dato principal; vmin/vmax si viene como agregado.
+METRIC_KEYS = {
+    "heart_rate": ("fc", ("avg", "bpm")), "resting_heart_rate": ("fc_reposo", ("bpm", "avg")),
+    "heart_rate_variability": ("hrv", ("rmssd", "heart_rate_variability_millis", "sdnn", "avg", "value")),
+    "oxygen_saturation": ("spo2", ("percentage", "avg")), "respiratory_rate": ("resp", ("rate", "avg")),
+    "distance": ("distancia", ("meters",)), "active_calories": ("kcal_activas", ("calories", "kcal")),
+    "total_calories": ("kcal_totales", ("calories", "kcal")), "basal_metabolic_rate": ("bmr", ("kcal_per_day", "calories", "watts")),
+    "vo2_max": ("vo2max", ("vo2_max", "vo2", "value")), "sleep": ("sueno", ("duration_seconds", "duration_minutes")),
+    "sleep_sessions": ("sueno", ("duration_seconds", "duration_minutes")), "floors_climbed": ("pisos", ("floors",)),
+    "body_temperature": ("temperatura", ("temperature", "celsius")), "skin_temperature": ("temp_piel", ("delta", "temperature")),
+    "basal_body_temperature": ("temp_basal", ("temperature", "celsius")), "hydration": ("agua", ("liters", "volume")),
+    "blood_pressure": ("tension", ("systolic",)), "blood_glucose": ("glucosa", ("mmol", "level")),
+    "menstruation_flow": ("regla", ("flow",)), "menstruation_period": ("regla", ("flow",)),
+}
+_METRIC_SKIP = {"steps", "pasos", "exercise", "exercise_sessions", "weight", "body_fat", "lean_body_mass", "bone_mass", "height",
+                "body_water_mass", "bmi", "body_mass_index"}
+
+
+def ingest_metrics(conn, payload):
+    """Guarda las métricas que traiga el envío (las conocidas y cualquier otra lista con fecha). Devuelve {tipo: n}."""
+    got = {}
+    for k, recs in payload.items():
+        if k in _METRIC_SKIP or not isinstance(recs, list) or not recs or not isinstance(recs[0], dict):
+            continue
+        kind, fields = METRIC_KEYS.get(k, (k[:30], ()))
+        n = 0
+        for r in recs:
+            t0 = r.get("time") or r.get("start_time") or r.get("session_start_time")
+            if not t0:
+                continue
+            try:
+                a = _local_dt(t0)
+                b = _local_dt(r.get("end_time") or r.get("session_end_time")) if (r.get("end_time") or r.get("session_end_time")) else None
+            except (ValueError, TypeError):
+                continue
+            val = None
+            for f in fields + tuple(x for x in r if x not in fields):
+                v = r.get(f)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    val = float(v)
+                    break
+            if kind == "sueno" and val is None and b:
+                val = (b - a).total_seconds()
+            meta = r.get("metadata") or {}
+            org = str(r.get("origin") or meta.get("data_origin") or "")[:60]
+            extra = {x: y for x, y in r.items() if x not in ("time", "start_time", "end_time", "metadata", "avg", "min", "max", "origin") + fields}
+            extra = {x: y for x, y in extra.items() if not (isinstance(y, (int, float)) and y == val)}
+            sa = a.strftime("%Y-%m-%dT%H:%M:%S")
+            key = "%s|%s" % (kind, meta.get("id") or "%s|%s" % (sa, org))
+            conn.execute("INSERT INTO metric_samples(key, kind, start, end, value, vmin, vmax, origin, data, received_at) VALUES(?,?,?,?,?,?,?,?,?,?) "
+                         "ON CONFLICT(key) DO UPDATE SET start=excluded.start, end=excluded.end, value=excluded.value, vmin=excluded.vmin, "
+                         "vmax=excluded.vmax, data=excluded.data, received_at=excluded.received_at",
+                         (key, kind, sa, b.strftime("%Y-%m-%dT%H:%M:%S") if b else None, val,
+                          r.get("min") if isinstance(r.get("min"), (int, float)) else None,
+                          r.get("max") if isinstance(r.get("max"), (int, float)) else None, org or None,
+                          json.dumps(extra, ensure_ascii=False, default=str)[:20000] if extra else None, ts()))
+            n += 1
+        if n:
+            got[kind] = got.get(kind, 0) + n
+    return got
 
 
 # Sesiones de ejercicio de Health Connect (Hevy, el reloj…): solo inicio, fin y tipo. Sirven para saber si ese día
@@ -2170,24 +2237,40 @@ def hc_sessions(conn, d):
     def mins(hhmm):
         h_, m_ = hhmm[:5].split(":")
         return int(h_) * 60 + int(m_)
-    out = []
+    # Cada entreno o actividad cubre SUS sesiones: los que tienen hora, las que se solapan con él; los que no tienen
+    # hora (o las actividades a mano), una sesión cada uno. Las sesiones que se solapan entre sí (el reloj y Hevy
+    # registrando el mismo entreno) son un solo entreno.
+    ses = []
     for r in conn.execute("SELECT * FROM hc_sessions WHERE substr(start,1,10)=? ORDER BY start", (d,)):
         tipo = _hc_type(r["type"])
         if tipo == "caminata":
             continue
         a, b = mins(r["start"][11:16]), mins(r["end"][11:16]) if r["end"][:10] == d else 24 * 60
-        cov = bool(acts)
+        ses.append((a, b, r, tipo))
+    groups = []
+    for a, b, r, tipo in ses:
+        if groups and a <= groups[-1]["b"] + 15:
+            groups[-1]["b"] = max(groups[-1]["b"], b)
+            groups[-1]["items"].append((r, tipo))
+        else:
+            groups.append({"a": a, "b": b, "items": [(r, tipo)]})
+    spare = acts + sum(1 for w in wos if not w["start_time"])
+    out = []
+    for gi, g in enumerate(groups):
+        cov = False
         for w in wos:
-            if not w["start_time"]:
-                cov = True
-                continue
-            ws = mins(w["start_time"])
-            we = ws + (w["duration_min"] or 60)
-            if ws <= b + 45 and we >= a - 45:  # se solapan (con margen: Hevy y el móvil no empiezan a la vez)
-                cov = True
-        app = {"com.hevy": "Hevy"}.get(r["origin"] or "", None)
-        out.append({"inicio": r["start"][11:16], "fin": r["end"][11:16], "minutos": round(r["duration_s"] / 60), "tipo": tipo,
-                    "titulo": r["title"], "app": app, "registrada": cov})
+            if w["start_time"]:
+                ws = mins(w["start_time"])
+                we = ws + (w["duration_min"] or 60)
+                if ws <= g["b"] + 45 and we >= g["a"] - 45:  # se solapan (con margen: Hevy y el móvil no empiezan a la vez)
+                    cov = True
+        if not cov and spare > 0:
+            spare -= 1
+            cov = True
+        for r, tipo in g["items"]:
+            app = {"com.hevy": "Hevy"}.get(r["origin"] or "", None)
+            out.append({"inicio": r["start"][11:16], "fin": r["end"][11:16], "minutos": round(r["duration_s"] / 60), "tipo": tipo,
+                        "titulo": r["title"], "app": app, "registrada": cov, "grupo": gi})
     return out
 
 
@@ -2199,7 +2282,11 @@ def pending_sessions(conn, days=4):
         r = conn.execute("SELECT status FROM days WHERE date=?", (d,)).fetchone()
         if r and r["status"] == "cerrado":
             continue
-        out += [dict(x, fecha=d) for x in hc_sessions(conn, d) if not x["registrada"]]
+        seen = set()
+        for x in hc_sessions(conn, d):
+            if not x["registrada"] and x["grupo"] not in seen:  # el mismo entreno visto por el reloj y por Hevy: uno
+                seen.add(x["grupo"])
+                out.append(dict(x, fecha=d))
     return sorted(out, key=lambda x: (x["fecha"], x["inicio"]))
 
 
@@ -2301,7 +2388,7 @@ def steps_stats(conn, d=None):
     days = [{"date": r["date"], "steps": r["steps"]} for r in conn.execute(
         "SELECT date, steps FROM days WHERE date BETWEEN ? AND ? AND steps IS NOT NULL ORDER BY date", (since, d))]
     last = conn.execute("SELECT MAX(received_at) FROM step_buckets").fetchone()[0]
-    bh = conn.execute("SELECT substr(start,1,13) AS h, SUM(steps) AS n FROM step_buckets WHERE (julianday(end)-julianday(start))*24 <= 1.01 "
+    bh = conn.execute("SELECT substr(start,1,13) AS h, SUM(steps) AS n FROM steps_v WHERE (julianday(end)-julianday(start))*24 <= 1.01 "
                       "GROUP BY 1 ORDER BY n DESC LIMIT 1").fetchone()
     try:
         goal = int(float(settings(conn).get("objetivo_pasos") or 8000))
@@ -2312,7 +2399,7 @@ def steps_stats(conn, d=None):
 
 
 def steps_hours(conn, d):
-    rows_ = conn.execute("SELECT start, end, steps FROM step_buckets WHERE substr(start,1,10)=?", (d,)).fetchall()
+    rows_ = conn.execute("SELECT start, end, steps FROM steps_v WHERE substr(start,1,10)=?", (d,)).fetchall()
     if not rows_:
         return None
     hrs = [0.0] * 24
