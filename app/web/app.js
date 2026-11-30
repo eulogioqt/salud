@@ -1356,7 +1356,7 @@ function mealBlock(st, meal, closed) {
       h("span", { class: "kc num" }, v(tot, "kcal"), h("small", null, "kcal")), chev);
     list.append(row, kids);
   }
-  list.append(addRow(false));
+  if (!closed) list.append(addRow(false));  // día cerrado: sin «Añadir» (append(null) escribía «null»)
   return h("div", { class: "n-meal" }, head, list);
 }
 
