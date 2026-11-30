@@ -1719,6 +1719,7 @@ def history(conn, a, b):
             "steps": st["day"]["steps"], "tdee": st["energy"]["total"], "tdee_complete": st["energy"]["complete"],
             "balance": st["balance"], "target_kcal": (st["target"] or {}).get("kcal"),
             "steps_in_acts": (st["energy"] or {}).get("steps_in_activities") or 0,
+            "parts": {k: (st["energy"] or {}).get(f) for k, f in (("bmr", "bmr"), ("neat", "neat"), ("pasos", "steps_kcal"), ("entreno", "exercise_kcal"), ("tef", "tef"))},
             "target_protein_g": (st["target"] or {}).get("protein_g"), "target_carbs_g": (st["target"] or {}).get("carbs_g"),
             "target_fat_g": (st["target"] or {}).get("fat_mid_g"),
             "training": ", ".join(x["type"] for x in st["activities"]), "party": bool(st.get("party")),

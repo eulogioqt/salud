@@ -193,6 +193,24 @@ def keytel(hr, kg, age, sex):
     return max(0.0, (-55.0969 + 0.6309 * hr + 0.1988 * kg + 0.2017 * age) / 4.184)
 
 
+def window_steps(conn, a, b):
+    """Pasos contados entre a y b (los tramos que lo cruzan, en proporción). None si no hay tramos."""
+    n, seen = 0.0, False
+    for r in conn.execute("SELECT start, end, steps FROM steps_v WHERE start<? AND end>?",
+                          (b.strftime("%Y-%m-%dT%H:%M:%S"), a.strftime("%Y-%m-%dT%H:%M:%S"))):
+        if not r["end"]:
+            continue
+        s0, s1 = _dt(r["start"]), _dt(r["end"])
+        tot = (s1 - s0).total_seconds()
+        if tot <= 0 or tot > 3 * 3600:
+            continue
+        ov = (min(s1, b) - max(s0, a)).total_seconds()
+        if ov > 0:
+            n += r["steps"] * ov / tot
+            seen = True
+    return round(n) if seen else None
+
+
 def window_hr(conn, a, b, agent_kcal=None, sets=None):
     """Pulsaciones entre a y b: muestras, cobertura, media/máx./mín., zonas, picos y gasto estimado por varias vías.
     None si no hay pulsaciones suficientes (menos del 60 % de los minutos)."""
@@ -253,7 +271,7 @@ def window_hr(conn, a, b, agent_kcal=None, sets=None):
            "cada_s": round(sorted(gaps)[len(gaps) // 2]) if gaps else None, "cobertura": round(cov, 2),
            "media": round(sum(vals) / len(vals)), "max": round(top), "min": round(low), "fc_max_ref": int(p["hrmax"]),
            "zonas": zones, "picos": [pts[i][0].strftime("%H:%M") for i in peaks], "kcal": kc,
-           "serie": [[t.strftime("%H:%M:%S"), round(v)] for t, v, *_ in pts]}
+           "serie": [[t.strftime("%H:%M:%S"), round(v)] for t, v, *_ in pts], "pasos": window_steps(conn, a, b)}
     if sets:
         out["series_trabajo"] = sets
         out["cuadra"] = abs(len(peaks) - sets) <= max(1, round(0.15 * sets))
@@ -289,7 +307,13 @@ def day_hr(conn, d):
         return None
     rest = conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND substr(start,1,10)=? ORDER BY start DESC LIMIT 1", (d,)).fetchone()
     v = [x[1] for x in pts]
-    return {"serie": pts, "media": round(sum(v) / len(v)), "max": max(v), "min": min(v), "reposo": round(rest[0]) if rest else None}
+    ws = []
+    for r in conn.execute("SELECT start_time, duration_min, title FROM workouts WHERE date=? AND deleted_at IS NULL AND start_time IS NOT NULL AND duration_min", (d,)):
+        a = datetime.fromisoformat(d + "T" + r["start_time"][:5])
+        ws.append({"inicio": a.strftime("%H:%M"), "fin": min(a + timedelta(minutes=r["duration_min"]), datetime.fromisoformat(d + "T23:59")).strftime("%H:%M"), "titulo": r["title"]})
+    mx = max(pts, key=lambda x: x[1])
+    return {"serie": pts, "media": round(sum(v) / len(v)), "max": max(v), "min": min(v), "max_hora": mx[0], "muestras": len(pts),
+            "reposo": round(rest[0]) if rest else None, "entrenos": ws}
 
 
 # ----------------------------------------------------------------- sueño ---
@@ -453,3 +477,38 @@ def fc_range(conn, days=30):
             out.append({"fecha": d, "reposo": round(rest[0]) if rest else None, "media": round(r[0]) if r[0] else None, "max": round(r[1]) if r[1] else None})
     rv = [x["reposo"] for x in out if x["reposo"]]
     return {"dias": out, "reposo_media": round(sum(rv) / len(rv)) if rv else None, "reposo_ultimo": rv[-1] if rv else None}
+
+
+def recovery_range(conn, days=30):
+    """Recuperación de cada mañana (0–100): la HRV y el pulso dormido de esa noche frente a tu media de las 30 noches anteriores,
+    y la puntuación del sueño. 40 % HRV, 30 % pulso, 30 % sueño (sin HRV: 50/50). Hace falta tener al menos 5 noches antes."""
+    from .core import today, shift
+    t = today()
+    nights = {}
+    for i in range(days + 30 - 1, -1, -1):
+        d = shift(t, -i)
+        n = sleep_night(conn, d)
+        if n:
+            nights[d] = {"hrv": (n["hrv"] or {}).get("media"), "fc": (n["fc"] or {}).get("media"), "sueno": n["puntos"]}
+    clamp = lambda x: max(0, min(100, x))
+    out = []
+    for i in range(days - 1, -1, -1):
+        d = shift(t, -i)
+        n = nights.get(d)
+        if not n:
+            continue
+        prev = [nights[x] for x in nights if shift(d, -30) <= x < d]
+        bh = [x["hrv"] for x in prev if x["hrv"]]
+        bf = [x["fc"] for x in prev if x["fc"]]
+        if len(prev) < 5 or not bf or not n["fc"]:
+            out.append({"fecha": d, "puntos": None, "noches_base": len(prev)})
+            continue
+        mh, mf = (sum(bh) / len(bh) if bh else None), sum(bf) / len(bf)
+        fs = clamp(50 - 250 * (n["fc"] / mf - 1))
+        hs = clamp(50 + 250 * (n["hrv"] / mh - 1)) if mh and n["hrv"] else None
+        sc = 0.4 * hs + 0.3 * fs + 0.3 * n["sueno"] if hs is not None else 0.5 * fs + 0.5 * n["sueno"]
+        out.append({"fecha": d, "puntos": round(sc), "hrv": n["hrv"] and round(n["hrv"]), "hrv_base": mh and round(mh), "fc": round(n["fc"]),
+                    "fc_base": round(mf), "sueno": n["sueno"], "partes": {"hrv": hs and round(hs), "fc": round(fs), "sueno": n["sueno"]}})
+    ok = [x for x in out if x["puntos"] is not None]
+    return {"dias": out, "ultimo": ok[-1] if ok else None, "media": round(sum(x["puntos"] for x in ok) / len(ok)) if ok else None,
+            "faltan": None if ok else max(0, 5 - max([x.get("noches_base", 0) for x in out] or [0]))}

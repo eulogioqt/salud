@@ -3213,3 +3213,55 @@ button.n-pill { border: 0; }
 
 @media (max-width: 640px) { .det-badge .det-bt { display: inline; font-size: 12px; } .det-badge { gap: 4px; } }
 .slst-l { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); } .slst-l span { display: inline-flex; align-items: center; }
+
+/* Cabecera del entreno: chips cortos (icono + número) a la derecha del título */
+.wk-hd.sm { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: center; } .wk-hd.sm > * { white-space: nowrap; }
+/* Pulsaciones del entreno: sin caja (sin margen por los lados) */
+.hrb { padding: 4px 0 0; border: 0; background: none; box-shadow: none; }
+/* Hoy: el sueño a la misma distancia que las fichas entre sí */
+.strip:has(+ .sleeprow) { margin-bottom: 10px; } .sleeprow { margin: 0 0 22px; }
+.tipd { text-decoration: none; cursor: default; }
+.det-l .wk-t2 { color: var(--warn); } .det-badge.sm { padding: 1px 8px 1px 2px; } .det-badge.sm .det-i { width: 16px; height: 16px; font-size: 10px; }
+
+.phw { position: relative; display: inline-flex; flex: none; } .n-b.off.on-ph { position: absolute; right: -4px; bottom: -4px; margin: 0; box-shadow: 0 0 0 2px var(--surface); }
+.tile .ph { position: relative; } .tile .ph > .n-b.off.on-ph { right: 8px; bottom: 8px; width: 24px; height: 24px; } .tile .ph > .n-b.off.on-ph svg { width: 15px; height: 15px; }
+
+/* Conexiones · qué llega métrica a métrica */
+.mv-mets { display: grid; border: 1px solid var(--line); border-radius: 14px; padding: 2px 12px; background: var(--surface); }
+.mv-met { display: flex; align-items: center; gap: 10px; padding: 9px 0; } .mv-met + .mv-met { border-top: 1px solid var(--line); }
+.mv-met .grow { display: grid; gap: 1px; min-width: 0; } .mv-met b { font-weight: 560; font-size: 14.5px; }
+.mv-met .pc-dot { position: static; width: 8px; height: 8px; flex: none; border: 0; }
+.mv-st { font-size: 12.5px; font-weight: 600; } .mv-st.ok { color: #22a06b; } .mv-st.warn { color: var(--warn); } .mv-st.off { color: var(--muted); }
+
+/* Evolución · «Más» con su periodo, frecuencia cardíaca, recuperación y gasto */
+.pg-per { display: flex; flex-wrap: nowrap; margin-bottom: 12px; } .pg-per button { flex: 1; }
+.slb.mid { background: var(--surface-2); color: var(--muted); }
+.fcd { position: relative; display: flex; align-items: stretch; gap: 3px; height: 150px; margin-top: 10px; }
+.fcd-c { position: relative; flex: 1; max-width: 22px; border: 0; padding: 0; background: none; cursor: pointer; }
+.fcd-c .fcd-r { position: absolute; left: 25%; right: 25%; border-radius: 3px; background: color-mix(in srgb, #d9473f 22%, transparent); }
+.fcd-c u { position: absolute; left: 10%; right: 10%; height: 2px; background: #d9473f; border-radius: 1px; text-decoration: none; }
+.fcd-c s { position: absolute; left: 50%; width: 7px; height: 7px; margin: 0 0 -3px -3.5px; border-radius: 50%; background: var(--surface); border: 2px solid #d9473f; box-sizing: border-box; }
+.fcl-s, .fcl-u, .fcl-r { display: inline-block; margin-right: 5px; } .fcl-s { width: 7px; height: 7px; border-radius: 50%; border: 2px solid #d9473f; }
+.fcl-u { width: 12px; height: 2px; background: #d9473f; vertical-align: 3px; } .fcl-r { width: 8px; height: 10px; border-radius: 2px; background: color-mix(in srgb, #d9473f 22%, transparent); }
+.fcd-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; } .fcd-nav b { flex: 1; text-align: center; font-weight: 600; } .fcd-nav b::first-letter { text-transform: uppercase; }
+.fcd-svg { width: 100%; height: auto; margin-top: 8px; display: block; } .fcd-l { fill: none; stroke: #d9473f; stroke-width: 1.6; stroke-linejoin: round; }
+.fcd-w { fill: color-mix(in srgb, #4a73d9 14%, transparent); } .fcd-t { font-size: 11px; fill: var(--muted); }
+.rec-hero { display: flex; align-items: center; gap: 14px; margin: 2px 0 12px; } .rec-hero > b { font-size: 46px; font-weight: 650; line-height: 1; letter-spacing: -.02em; }
+.rec-ps { border: 1px solid var(--line); border-radius: 14px; padding: 2px 14px; margin-bottom: 12px; background: var(--surface); }
+.rec-p { display: flex; align-items: center; gap: 10px; padding: 10px 0; } .rec-p + .rec-p { border-top: 1px solid var(--line); }
+.rec-p .grow { display: grid; gap: 1px; } .rec-p .grow b { font-weight: 560; } .rec-v { display: grid; justify-items: end; gap: 1px; } .rec-v b { font-weight: 600; }
+.rec-b { height: 110px; } .rec-b .rb { border-radius: 3px; } .rb.ok { background: #1f9e8f; } .rb.mid { background: color-mix(in srgb, #1f9e8f 50%, transparent); } .rb.low { background: var(--warn); } .rb.na { background: var(--line); }
+.gst-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; gap: 2px; margin: 10px 0 10px; } .gst-bar i { display: block; min-width: 3px; }
+.gst-l { display: grid; gap: 6px; } .gst-l > div { display: grid; grid-template-columns: 10px 1fr auto 42px; gap: 8px; align-items: center; font-size: 13.5px; }
+.gst-l > div > i { width: 10px; height: 10px; border-radius: 3px; } .gst-l b { font-weight: 600; } .gst-l .faint { text-align: right; }
+.gst-d { height: 130px; } .gst-d .slst-c { gap: 0; } .gst-d .slst-c i { border-radius: 0; } .gst-d .slst-c i:last-child { border-radius: 2px 2px 0 0; }
+/* Entreno: chips reducidos (icono + número) a la derecha del título; si no caben, debajo */
+@media (max-width: 640px) { .wk-hd.sm { display: inline-flex !important; } }
+.title-row:has(.wk-hd.sm) { flex-wrap: wrap; align-items: center; }
+.title-row:has(.wk-hd.sm) h2 { white-space: normal; max-width: none; }
+.title-x:has(.wk-hd.sm) { margin-left: auto; }
+.hrb svg text, .fcd-svg text { font-family: inherit; }
+/* Hoy · entreno detectado sin subir: una línea dentro de la ficha de Entreno */
+.det-l { display: flex; align-items: center; gap: 7px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13.5px; min-width: 0; }
+.det-l b { font-weight: 600; white-space: nowrap; } .det-l .faint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.det-l .det-i { width: 16px; height: 16px; font-size: 10px; flex: none; } .det-lt { color: var(--warn); font-size: 12px; font-weight: 650; white-space: nowrap; }

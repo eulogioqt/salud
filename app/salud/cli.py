@@ -432,6 +432,8 @@ def main(argv=None):
                 print("Gasto: cuenta %s kcal netas (agente). Datos para estimarlo: fórmula del pulso (Keytel) %d netas; %s" % (
                     k.get("agente") if k.get("agente") is not None else "—", k["pulso"],
                     "el reloj dice %d kcal BRUTAS (con el reposo) = %d netas." % (k["reloj"]["brutas"], k["reloj"]["netas"]) if k.get("reloj") else "el reloj no dio kcal de este rato."))
+            if hr.get("pasos"):
+                print("Pasos durante el entreno: %d (ya se quitan del gasto por pasos del día: van dentro de las kcal del entreno)." % hr["pasos"])
         elif hr.get("muestras"):
             print("\nPulsaciones: solo %d muestras (no cubren el entreno)." % hr["muestras"])
     elif c == "ejercicio":

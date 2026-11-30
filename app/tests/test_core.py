@@ -962,6 +962,20 @@ class TestRelojEntrenosYSueno(Base):
         self.assertEqual((n["inicio"], n["fin"], n["dormido_min"]), ("02:00", "09:00", 420))
         self.assertEqual(n["fases_min"]["deep"], 60)
 
+    def test_pasos_del_entreno_y_dia_de_pulso(self):
+        from salud import watch as W
+        from datetime import datetime
+        d = "2026-11-29"
+        core.ingest_health(self.conn, {"steps": [{"count": 900, "start_time": d + "T11:00:00+01:00", "end_time": d + "T11:15:00+01:00"},
+                                                 {"count": 300, "start_time": d + "T11:15:00+01:00", "end_time": d + "T11:30:00+01:00"}],
+                                       "heart_rate": [{"time": d + "T11:%02d:00+01:00" % m, "avg": 120, "metadata": {"id": "p%d" % m}} for m in range(60)]}, "movil")
+        self.assertEqual(W.window_steps(self.conn, datetime(2026, 11, 29, 11, 0), datetime(2026, 11, 29, 11, 20)), 1000)  # 900 + un tercio de 300
+        self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "11:00", 45, "Hyrox"))
+        x = W.day_hr(self.conn, d)
+        self.assertEqual(x["entrenos"], [{"inicio": "11:00", "fin": "11:45", "titulo": "Hyrox"}])
+        self.assertEqual(x["muestras"], 60)
+        self.assertIsNone(W.recovery_range(self.conn, 7)["ultimo"])  # sin noches: no hay recuperación
+
     def test_dos_entrenos_seguidos(self):
         from salud import watch as W
         d = "2026-11-18"

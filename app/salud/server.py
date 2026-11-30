@@ -109,6 +109,45 @@ def _push_loop():
 COPIAS_DIAGNOSTICO = "2026-12-06"
 ADMINS = set((os.environ.get("SALUD_ADMINS") or "eulogio").split(","))
 
+
+def _movil_metrics(conn):
+    """Qué llega del móvil, métrica a métrica: último dato, de qué apps y estado (llegando / parado / sin datos)."""
+    import datetime as _d
+    now = core.now_local().replace(tzinfo=None)
+    since = (now - _d.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%S")
+    has_ms = conn.execute("SELECT 1 FROM sqlite_master WHERE name='metric_samples'").fetchone()
+
+    def ms(kinds):
+        if not has_ms:
+            return None, []
+        q = ",".join("?" * len(kinds))
+        last = conn.execute("SELECT MAX(start) FROM metric_samples WHERE kind IN (%s)" % q, kinds).fetchone()[0]
+        org = [r[0] for r in conn.execute("SELECT origin, COUNT(*) n FROM metric_samples WHERE kind IN (%s) AND start>=? GROUP BY origin ORDER BY n DESC" % q,
+                                          (*kinds, since)) if r[0]]
+        return last, org
+    out = []
+
+    def add(k, name, last, org, stale_h=48, cada=None):
+        st = "sin_datos" if not last else ("llegando" if (now - _d.datetime.fromisoformat(str(last)[:19].replace(" ", "T"))).total_seconds() < stale_h * 3600 else "parado")
+        out.append({"k": k, "nombre": name, "ultimo": last and str(last)[:16].replace("T", " "), "origenes": org, "estado": st, "cada": cada})
+    sl = conn.execute("SELECT MAX(start), GROUP_CONCAT(DISTINCT origin) FROM step_buckets").fetchone()
+    add("pasos", "Pasos", sl[0], [x for x in (sl[1] or "").split(",") if x])
+    last, org = ms(("fc",))
+    cada = None
+    if last:
+        r = conn.execute("SELECT COUNT(*) FROM metric_samples WHERE kind='fc' AND start>=?", ((now - _d.timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%S"),)).fetchone()[0]
+        cada = "cada minuto" if 600 <= r <= 1600 else ("continuas" if r > 1600 else None)
+    add("fc", "Pulsaciones", last, org, 6, cada)
+    for k, name, kinds in (("sueno", "Sueño y fases", ("sueno",)), ("hrv", "HRV", ("hrv",)), ("spo2", "Oxígeno y respiración", ("spo2", "resp")),
+                           ("fc_reposo", "FC en reposo", ("fc_reposo",)), ("kcal", "Calorías del reloj", ("kcal_totales", "kcal_activas"))):
+        last, org = ms(kinds)
+        add(k, name, last, org, 48)
+    e = conn.execute("SELECT MAX(start), GROUP_CONCAT(DISTINCT origin) FROM hc_sessions").fetchone()
+    add("entreno", "Entrenos", e[0], [x for x in (e[1] or "").split(",") if x], 24 * 10)
+    b = conn.execute("SELECT MAX(date||'T'||COALESCE(time,'00:00')) FROM body_metrics WHERE source='movil'").fetchone()[0]
+    add("bascula", "Peso y grasa", b, [], 24 * 14)
+    return out
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Salud/1.0"
 
@@ -175,6 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                             "copias": len(env), "metricas_24h": kinds, "dispositivos": [{"ua": (x[0] or "")[:80], "desde": x[1]} for x in subs],
                             "avisos": [{"clave": x[0], "ts": x[1]} for x in logs], "ultimo_cerrado": closed,
                             "bd_kb": round(os.path.getsize(auth.user_db(MULTI, u)) / 1024),
+                            "agentes": [t for t in auth.list_tokens(MULTI, u)],
                             "copia_seguridad": (lambda b: _t.strftime("%Y-%m-%d %H:%M", _t.localtime(max(os.path.getmtime(x) for x in b))) if b else None)(
                                 glob.glob(os.path.join(udir, "backups", "*")))})
             try:  # versión desplegada (commit de git)
@@ -194,6 +234,41 @@ class Handler(BaseHTTPRequestHandler):
                 with lock:
                     res[u] = push.notify(MULTI, conn, (body.get("titulo") or "Salud")[:60], body["texto"][:200], "/")
             return self._send(200, {"enviados": res})
+        if path == "/api/admin/copia" and method == "POST" and body.get("usuario") in users:  # copia de seguridad ahora
+            conn, lock = user_ctx(body["usuario"])
+            with lock:
+                f = core.backup(conn, "admin")
+            return self._send(200, {"copia": os.path.basename(f), "kb": round(os.path.getsize(f) / 1024)})
+        if path == "/api/admin/revocar" and method == "POST" and body.get("usuario") in users and body.get("id"):  # desconectar un agente
+            auth.revoke_api_token(MULTI, body["usuario"], body["id"])
+            return self._send(200, {"agentes": auth.list_tokens(MULTI, body["usuario"])})
+        if path == "/api/admin/reprocesar" and method == "POST" and body.get("usuario") in users:
+            # Vuelve a procesar las copias de los envíos del móvil (tras arreglar un traductor). No duplica: cada dato tiene su clave.
+            from . import ios as IOS
+            u = body["usuario"]
+            conn, lock = user_ctx(u)
+            udir = os.path.dirname(auth.user_db(MULTI, u))
+            desde = (body.get("desde") or "").replace("-", "")
+            fs = [x for x in sorted(glob.glob(os.path.join(udir, "movil_envios", "*.json")))
+                  if not x.endswith(".meta.json") and os.path.basename(x)[:8] >= desde]
+            n, err = 0, 0
+            with lock:
+                core.backup(conn, "antes-de-reprocesar")
+                for f in fs:
+                    try:
+                        with open(f, encoding="utf-8") as fh:
+                            b = json.load(fh)
+                        if IOS.is_conduit(b):
+                            if not b.get("batches"):
+                                continue
+                            b = IOS.to_hc(b, core.tracking_start(conn))
+                        elif not (isinstance(b, dict) and "app_version" in b):
+                            continue
+                        core.ingest_health(conn, b, "movil")
+                        n += 1
+                    except Exception:
+                        err += 1
+            return self._send(200, {"procesados": n, "errores": err, "copias": len(fs)})
         if path == "/api/admin/envios" and method == "GET" and q.get("usuario") in users:
             udir = os.path.dirname(auth.user_db(MULTI, q["usuario"]))
             fs = [x for x in sorted(glob.glob(os.path.join(udir, "movil_envios", "*.json"))) if not x.endswith(".meta.json")][-30:]
@@ -433,6 +508,7 @@ class Handler(BaseHTTPRequestHandler):
                 plat = core.get_setting(conn, "movil_plataforma")
                 hag = core.get_setting(conn, "hevy_agente")
                 hby = _H.agents_with_hevy(conn)
+                mets = _movil_metrics(conn)
             try:
                 with open(os.path.join(os.path.dirname(auth.user_db(MULTI, user)), "ultimo_ios.txt")) as f:
                     ios_last = f.read().strip()
@@ -441,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"configurado": bool(t), "hevy_agente": hag, "hevy_agentes": hby, "plataforma": plat, "ios_ultimo": ios_last, "conectado": bool(t and t.get("used")), "ultimo": t and t.get("used"),
                                     "clave_creada": t and t.get("created"), "off": off,
                                     "bascula": bas, "pasos_ultimo": stp, "entreno_ultimo": ent and ent.replace("T", " "), "reloj_ultimo": rel and rel.replace("T", " "),
-                                    "url": self._base() + "/api/hooks/salud"})
+                                    "metricas": mets, "url": self._base() + "/api/hooks/salud"})
         if MULTI and u.path.startswith("/api/token"):
             # Tokens de agentes (Claude, Codex…): solo con la sesión de la web, nunca con otro token.
             user = auth.session_user(MULTI, self._cookie_token())

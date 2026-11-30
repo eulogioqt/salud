@@ -617,6 +617,12 @@ def _sleep_range(c, q, b, s):
     return W.sleep_range(c, int(q.get("dias") or 30))
 
 
+@route("GET", r"/api/recuperacion")
+def _recovery(c, q, b, s):
+    from . import watch as W
+    return W.recovery_range(c, int(q.get("dias") or 30))
+
+
 @route("GET", r"/api/fc")
 def _fc_range(c, q, b, s):
     from . import watch as W

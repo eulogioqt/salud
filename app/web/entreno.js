@@ -1581,7 +1581,6 @@ async function workoutSheet_(id) {
   // La fecha, la hora y el peso de ese día van debajo del título (texto), no como chips: así los chips caben en una línea
   const wkSub = [cap1(dateLabel(w.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" }).replace(",", "")), w.start_time, bwAt(w.date) ? `${fmt(bwAt(w.date), 1)} kg` : null].filter(Boolean).join(" · ");
   sh.set(w.title, [
-    fitc(h("div", { class: "wchips" }, mkChips())),
     h("div", { class: "wstats big tiles4" },
       h("div", null, h("span", null, "Duración"), h("b", null, w.duration_min ? fmt(w.duration_min) + " min" : "—")),
       h("div", null, h("span", null, "Volumen"), h("b", null, fmt(w.volume_kg) + " kg")),
@@ -1595,7 +1594,7 @@ async function workoutSheet_(id) {
     const on = !!(S.pasos || {}).entreno_ultimo && !((S.pasos || {}).off || []).includes("entreno");
     return on ? sheetFoot(`Último entreno detectado: ${agoTxt(S.pasos.entreno_ultimo)}`, null, "Ir a Entreno", "#/training") : sheetFoot(null, "entreno", "Ir a Entreno", "#/training");
   })() : null,
-  { big: true, sub: wkSub, desc: w.notes || "", titleExtra: fitc(h("span", { class: "wk-hd" }, mkChips())) });
+  { big: true, sub: wkSub, desc: w.notes || "", titleExtra: h("span", { class: "wk-hd sm" }, mkChips(true)) });
 }
 
 // Pulsaciones del entreno (si el reloj las tiene): gráfica con las zonas y los ejercicios debajo, media/máx./mín., zonas y gasto
