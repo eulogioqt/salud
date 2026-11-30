@@ -3265,3 +3265,4 @@ button.n-pill { border: 0; }
 .det-l { display: flex; align-items: center; gap: 7px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13.5px; min-width: 0; }
 .det-l b { font-weight: 600; white-space: nowrap; } .det-l .faint { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
 .det-l .det-i { width: 16px; height: 16px; font-size: 10px; flex: none; } .det-lt { color: var(--warn); font-size: 12px; font-weight: 650; white-space: nowrap; }
+.gst-d .slst-c, .rec-b .slst-c { max-width: none; } .fcd-c { max-width: none; }
