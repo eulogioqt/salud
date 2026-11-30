@@ -976,6 +976,21 @@ class TestRelojEntrenosYSueno(Base):
         self.assertEqual(x["muestras"], 60)
         self.assertIsNone(W.recovery_range(self.conn, 7)["ultimo"])  # sin noches: no hay recuperación
 
+    def test_apunte_rapido_exacto_y_siesta(self):
+        from salud import watch as W
+        d = "2026-11-29"
+        e = core.add_estimate(self.conn, {"date": d, "meal": "merienda", "name": "Raffaello", "kcal": 63, "exacto": True, "kcal_min": 50, "kcal_max": 80})
+        self.assertEqual((e["quality"], e["kcal_min"], e["kcal_max"]), ("etiqueta", None, None))  # exacto: sin rango ni «estimado»
+        e2 = core.add_estimate(self.conn, {"date": d, "meal": "cena", "name": "Ensaladilla", "kcal": 400})
+        self.assertEqual(e2["quality"], "estimacion")
+        st = [{"stage": "4", "start_time": d + "T02:00:00+01:00", "end_time": d + "T09:00:00+01:00"}]
+        nap = [{"stage": "4", "start_time": d + "T15:10:00+01:00", "end_time": d + "T15:40:00+01:00"}]
+        core.ingest_health(self.conn, {"sleep": [{"session_end_time": d + "T09:00:00+01:00", "duration_seconds": 7 * 3600, "stages": st, "metadata": {"id": "n"}},
+                                                 {"session_end_time": d + "T15:40:00+01:00", "duration_seconds": 1800, "stages": nap, "metadata": {"id": "s"}}]}, "movil")
+        n = W.sleep_night(self.conn, d)
+        self.assertEqual((n["inicio"], n["fin"], n["dormido_min"]), ("02:00", "09:00", 420))  # la siesta no estira la noche
+        self.assertEqual(n["siestas"], [{"inicio": "15:10", "fin": "15:40", "minutos": 30}])
+
     def test_dos_entrenos_seguidos(self):
         from salud import watch as W
         d = "2026-11-18"
