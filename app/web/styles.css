@@ -3212,3 +3212,4 @@ button.n-pill { border: 0; }
 .card.bare { border: 0; padding: 0; background: none; box-shadow: none; } .card.bare .pgc-h { display: none; }
 
 @media (max-width: 640px) { .det-badge .det-bt { display: inline; font-size: 12px; } .det-badge { gap: 4px; } }
+.slst-l { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); } .slst-l span { display: inline-flex; align-items: center; }
