@@ -1,4 +1,8 @@
 "use strict";
+// Un null o false entre los hijos no se pinta nunca como texto «null» (append/replaceChildren lo convierten en texto)
+for (const P_ of [Element.prototype, DocumentFragment.prototype]) for (const m of ["append", "prepend", "replaceChildren"]) {
+  const o = P_[m]; if (o) P_[m] = function (...a) { return o.apply(this, a.filter((x) => x != null && x !== false)); };
+}
 /* Salud — interfaz web. Sin dependencias ni compilación. */
 
 // ---------------------------------------------------------------- utilidades
