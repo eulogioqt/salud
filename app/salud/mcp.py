@@ -38,6 +38,7 @@ Reglas:
 - Antes de añadir, `buscar_alimento` para usar lo que ya existe (y su unidad). No inventes valores de productos de marca: pide la etiqueta o usa Open Food Facts citándolo. Pon siempre la fuente de los valores (`source`: «Etiqueta», «Open Food Facts · <código>» o «Estimación»): así la persona puede repasar lo que no viene de una etiqueta. `notes` del producto es su DESCRIPCIÓN interna (aspecto, envase, dónde se compra: «bolsa gris del Mercadona»), no sale al apuntarlo; `buscar_alimento` busca por nombre, marca y descripción, palabra a palabra.
 - UNA ENTRADA POR ALIMENTO O BEBIDA, siempre: nunca juntes una comida entera (ni un menú) en una sola entrada. «Albóndigas, puré, patatas, donut y 2 vasos de Coca-Cola» son 5 entradas en el almuerzo; «pizza y Coca-Cola Zero» son 2 en la cena. Así se ven, se corrigen y se reutilizan por separado.
 - CÓMO SE ESCRIBE UNA ENTRADA (como en MyFitnessPal o Yazio: qué es · cuánto · detalles): NOMBRE = qué es, corto y genérico, como en la carta de un bar, en singular y sin cantidades («Ensaladilla rusa», «Montadito de lomo», «Cubata de whisky», «Chupito», «Caña», «Hamburguesa de pollo»); sin marcas de dentro, ni sitio, ni «ración de», ni «2 x»; la marca solo si el producto ES la marca (Coca-Cola Zero, McFlurry Oreo). CANTIDAD = cuánto, en palabras («media ración», «2 cubalitros», «1 unidad», «~150 g»). NOTA = solo si aporta algo que no dicen el nombre ni la cantidad («con pimiento y huevo de codorniz», «Red Label con Blue Chameleon», «bar de la esquina»); casi siempre va vacía: nunca repitas la cantidad o el nombre («10 g de aceite», «268 g de pechuga en crudo») ni expliques conversiones. Lo mismo varias veces seguidas (2 cañas, 3 chupitos iguales) es UNA entrada con su cantidad y las kcal del total; si son distintos (un cubata con Red Bull y otro con Coca-Cola), una entrada cada uno.
+- Algo suelto con valores reales (un Raffaello, una chocolatina que buscas en la web del fabricante): `estimar_comida` con `exacto`=true y `fuente`; no sale como estimado. Si lo come a menudo, mejor producto.
 - Comidas fuera: `estimar_comida` UNA VEZ POR CADA plato o bebida, con `descripcion` (el nombre), `cantidad` y `nota` como arriba. Ej.: descripcion «Cubata de whisky», cantidad «2 cubalitros», nota «Red Label con Blue Chameleon; ~70 ml de whisky cada uno».
 - CORREGIR = EDITAR: si algo apuntado está mal (cantidad, kcal, nombre), cámbialo con `editar_entrada` sobre esa misma entrada. NUNCA añadas entradas nuevas para compensar («pan adicional», «corrección», «resto de…»); si sobra una entrada, `borrar_entrada`. Si es un producto que ya existe o de marca conocida (Coca-Cola Zero, una lata…), mejor `buscar_alimento` + `anadir_alimento` que estimarlo.
 - Suplementos: cada uno tiene «cuándo se toma» (cada día, algunos días de la semana, días de fiesta, días de entreno o cuando lo apunte; hora, aviso y ciclo opcionales, p. ej. píldora 21+7). Para añadir uno, mira antes el catálogo (`api` GET /api/supplements/catalog) y créalo con `api` POST /api/supplements/catalog/<clave> (ya trae dosis, cuándo y dibujo); si no está, POST /api/foods con categoría «Suplemento» y supp_when/supp_days/supp_time/supp_notify/supp_cycle. Si dice que sale de fiesta, `dia_de_fiesta`. MARCAR QUE SE LO HA TOMADO («la creatina de hoy», «me he tomado el hierro»): `anadir_alimento` con el id del suplemento (de `buscar_alimento`), cantidad 1, `unidad` su dosis (p:<id de la ración>) y comida «otro»; no hay ninguna ruta especial para suplementos (nada de /api/creatine ni parecidas).
@@ -90,7 +91,7 @@ def _fh(a, argv):
 
 def _edit_argv(a):
     """Editar entrada: lo normal por la CLI (entiende las unidades); si toca valores de una estimación, por la API."""
-    est = {"nombre": "name", "cantidad_texto": "unit_label", "kcal": "kcal", "proteina_g": "protein_g", "carbohidratos_g": "carbs_g", "grasa_g": "fat_g", "kcal_min": "kcal_min", "kcal_max": "kcal_max"}
+    est = {"nombre": "name", "cantidad_texto": "unit_label", "kcal": "kcal", "proteina_g": "protein_g", "carbohidratos_g": "carbs_g", "grasa_g": "fat_g", "kcal_min": "kcal_min", "kcal_max": "kcal_max", "exacto": "exacto"}
     if any(a.get(k) is not None for k in est):
         body = {v: a[k] for k, v in est.items() if a.get(k) is not None}
         for k, v in (("comida", "meal"), ("hora", "time"), ("nota", "note")):
@@ -232,16 +233,19 @@ TOOLS = [
                    + sum([["--skip", str(i)] for i in a.get("omitir") or []], [])), False),
     ("estimar_comida", "Estimación de UN plato o UNA bebida (no de la comida entera: llámala una vez por cada cosa) con kcal y macros (del total de esa cantidad) y rango (min–max kcal). "
      "Como lo apuntaría una persona: `descripcion` = qué es, corto y genérico como en una carta («Ensaladilla rusa», «Cubata de whisky», «Montadito de lomo»), sin cantidades ni marcas de dentro ni sitio; "
-     "`cantidad` = cuánto, en palabras («media ración», «2 cubalitros», «1 unidad», «~150 g»); `nota` = solo lo que no dicen el nombre ni la cantidad (ingredientes, sitio), y casi siempre vacía. Para comida fuera o sin pesar.",
+     "`cantidad` = cuánto, en palabras («media ración», «2 cubalitros», «1 unidad», «~150 g»); `nota` = solo lo que no dicen el nombre ni la cantidad (ingredientes, sitio), y casi siempre vacía. "
+     "Es el APUNTE RÁPIDO (sin producto guardado): comida fuera, algo sin marca, o algo suelto que no merece producto. Si los valores son REALES "
+     "(etiqueta, web del fabricante: un Raffaello, una chocolatina concreta que buscaste) pon `exacto`=true y `fuente` («Web de Ferrero»), sin rango: no sale como estimado. Si la persona lo come a menudo, mejor créalo como producto.",
      _o({"descripcion": U, "cantidad": U, "kcal": N, "proteina_g": N, "carbohidratos_g": N, "grasa_g": N, "kcal_min": N, "kcal_max": N,
-         "comida": COMIDA, "nota": U, "fecha": FECHA, "hora": HORA}, ["descripcion", "kcal", "comida"]),
+         "comida": COMIDA, "nota": U, "fecha": FECHA, "hora": HORA, "exacto": {"type": "boolean"}, "fuente": U}, ["descripcion", "kcal", "comida"]),
      lambda a: _fh(a, ["estimar", a["descripcion"], "--kcal", str(a["kcal"]), "-c", a["comida"]]
                    + sum([[f, str(a[k])] for f, k in (("--p", "proteina_g"), ("--ch", "carbohidratos_g"), ("--g", "grasa_g"),
-                                                       ("--min", "kcal_min"), ("--max", "kcal_max"), ("--nota", "nota"), ("--cantidad", "cantidad")) if a.get(k) is not None], [])), False),
+                                                       ("--min", "kcal_min"), ("--max", "kcal_max"), ("--nota", "nota"), ("--cantidad", "cantidad"), ("--fuente", "fuente")) if a.get(k) is not None], [])
+                   + (["--exacto"] if a.get("exacto") else [])), False),
     ("editar_entrada", "Corrige una entrada del día (id de ver_dia) EN SU SITIO: cantidad, unidad, comida, hora, nota o si la cantidad es a ojo; "
      "y en las estimaciones (comida fuera) también nombre, cantidad en palabras (`cantidad_texto`: «2 cubalitros»), kcal, macros y rango. Para corregir algo, edita la entrada: nunca añadas otra para compensar.",
      _o({"id": I, "cantidad": N, "unidad": U, "comida": COMIDA, "hora": HORA, "nota": U, "cantidad_estimada": {"type": "boolean"},
-         "nombre": U, "cantidad_texto": U, "kcal": N, "proteina_g": N, "carbohidratos_g": N, "grasa_g": N, "kcal_min": N, "kcal_max": N}, ["id"]),
+         "nombre": U, "cantidad_texto": U, "kcal": N, "proteina_g": N, "carbohidratos_g": N, "grasa_g": N, "kcal_min": N, "kcal_max": N, "exacto": {"type": "boolean"}}, ["id"]),
      lambda a: _edit_argv(a), False),
     ("borrar_entrada", "Quita una entrada del día (reversible con restaurar_entrada).", _o({"id": I}, ["id"]), lambda a: ["del", str(a["id"])], False),
     ("restaurar_entrada", "Recupera una entrada borrada.", _o({"id": I}, ["id"]), lambda a: ["undo", str(a["id"])], False),

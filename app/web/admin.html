@@ -9,18 +9,18 @@
 </head>
 <body class="adm">
 <main class="adm-w">
-  <div class="adm-h"><h1>Admin</h1><span id="srv" class="faint"></span><a class="btn sm" href="/">Volver</a></div>
+  <div class="adm-h"><h1>Admin</h1><a class="btn sm" href="/">Volver</a></div>
   <section class="card2 adm-c">
-    <h2>Mandar aviso</h2>
-    <div class="adm-f">
-      <select id="to" class="input"><option value="todos">Todas las cuentas</option></select>
-      <input id="ti" class="input" placeholder="Título" value="Salud">
-      <input id="tx" class="input" placeholder="Texto">
-      <button id="send" class="btn primary">Mandar</button>
-    </div>
-    <div id="res" class="faint adm-res"></div>
+    <h2>Mandar un aviso</h2>
+    <label class="adm-l">Para<select id="to" class="input"><option value="todos">Todas las cuentas</option></select></label>
+    <label class="adm-l">Título<input id="ti" class="input" value="Salud" maxlength="60"></label>
+    <label class="adm-l">Texto<input id="tx" class="input" placeholder="Lo que saldrá en la notificación" maxlength="200"></label>
+    <button id="send" class="btn primary adm-send">Mandar</button>
+    <div id="res" class="adm-res"></div>
   </section>
+  <h2 class="adm-st">Cuentas</h2>
   <section id="cuentas"></section>
+  <div id="srv" class="faint adm-ver"></div>
 </main>
 <script src="/admin.js"></script>
 </body>

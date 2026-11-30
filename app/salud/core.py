@@ -1106,16 +1106,20 @@ def add_estimate(conn, data, source="web"):
     if kmin is not None and kmax is not None and kmin > kmax:
         raise ValidationError("Rango de kcal invertido")
     nu = N.nutr(kcal, p, c, f)
+    # Apunte rápido: valores exactos (etiqueta, web del fabricante) o estimados (comida fuera, sin marca); los exactos no llevan rango
+    qual = "etiqueta" if data.get("exacto") or data.get("quality") == "etiqueta" else "estimacion"
+    if qual == "etiqueta":
+        kmin = kmax = None
     with tx(conn, "add_estimate", source, d, payload=data):
         ensure_open(conn, d)
         _ensure_day(conn, d)
         cur = conn.execute(
             "INSERT INTO entries(date,meal,time,sort,name,kind,unit_label,quantity,factor,kcal,protein_g,carbs_g,fat_g,"
             "missing,kcal_min,kcal_max,quality,note,snapshot,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,'estimacion',?,1,1,?,?,?,?,?,?,?,'estimacion',?,?,?,?)",
+            "VALUES(?,?,?,?,?,'estimacion',?,1,1,?,?,?,?,?,?,?,?,?,?,?,?)",
             (d, meal, _time(data.get("time")), _next_sort(conn, d, meal), name, (data.get("unit_label") or "").strip() or "ración estimada",
-             kcal, p, c, f, json.dumps(nu["missing"]), kmin, kmax, data.get("note"),
-             json.dumps({"tipo": "estimacion", "descripcion": name, "nota": data.get("note")}, ensure_ascii=False),
+             kcal, p, c, f, json.dumps(nu["missing"]), kmin, kmax, qual, data.get("note"),
+             json.dumps({"tipo": "estimacion", "descripcion": name, "nota": data.get("note"), "fuente": data.get("source")}, ensure_ascii=False),
              ts(), ts()))
     return entry_out(get_entry(conn, cur.lastrowid))
 
@@ -1154,6 +1158,11 @@ def update_entry(conn, eid, data, source="web"):
                         vals[k] = v
             if "name" in data and data["name"].strip():
                 sets.append("name=?"); args.append(data["name"].strip())
+            if "exacto" in data or data.get("quality") in ("etiqueta", "estimacion"):
+                ex = bool(data.get("exacto")) if "exacto" in data else data["quality"] == "etiqueta"
+                sets.append("quality=?"); args.append("etiqueta" if ex else "estimacion")
+                if ex:
+                    sets += ["kcal_min=NULL", "kcal_max=NULL"]
             if "unit_label" in data:  # cantidad en palabras: «2 cubalitros», «media ración»
                 sets.append("unit_label=?"); args.append((data["unit_label"] or "").strip() or "ración estimada")
             sets.append("missing=?"); args.append(json.dumps(N.nutr(**vals)["missing"]))
@@ -1602,7 +1611,7 @@ def build_summary(conn, d, st=None):
             diffs["fat_g"] = round(t["fat_g"] - tgt["fat_min_g"], 1) if t["fat_g"] < tgt["fat_min_g"] else (
                 round(t["fat_g"] - tgt["fat_max_g"], 1) if t["fat_g"] > tgt["fat_max_g"] else 0)
     entries = [e for m in MEALS for e in st["meals"][m]["entries"]]
-    est_kcal = sum(e["kcal"] or 0 for e in entries if e["kind"] == "estimacion")
+    est_kcal = sum(e["kcal"] or 0 for e in entries if e["kind"] == "estimacion" and e.get("quality") != "etiqueta")
     obs = []
     if tgt and diffs.get("protein_g") is not None and diffs["protein_g"] < -15:
         obs.append("Proteína %s g por debajo del objetivo." % _fmt(-diffs["protein_g"]))
@@ -2126,7 +2135,7 @@ def ingest_health(conn, payload, source="health"):
     days, n = set(), 0
     ev = {"steps": len(recs), "app": payload.get("app_version")}
     with tx(conn, "health_sync", source, payload=ev):
-        met = {} if "reloj" in off else ingest_metrics(conn, payload)
+        met = {} if "reloj" in off else ingest_metrics(conn, payload, off)
         for r in recs:
             try:
                 start, end, cnt = _local_dt(r["start_time"]), _local_dt(r.get("end_time") or r["start_time"]), int(r["count"])
@@ -2187,13 +2196,20 @@ _METRIC_SKIP = {"steps", "pasos", "exercise", "exercise_sessions", "weight", "bo
                 "body_water_mass", "bmi", "body_mass_index"}
 
 
-def ingest_metrics(conn, payload):
-    """Guarda las métricas que traiga el envío (las conocidas y cualquier otra lista con fecha). Devuelve {tipo: n}."""
+# Qué interruptor de Conexiones apaga cada métrica
+METRIC_GROUP = {"fc": "fc", "sueno": "sueno", "hrv": "hrv", "spo2": "spo2", "resp": "spo2", "fc_reposo": "fc_reposo", "kcal_totales": "kcal", "kcal_activas": "kcal"}
+MOVIL_OFF_KEYS = ("pasos", "bascula", "entreno", "reloj") + tuple(sorted(set(METRIC_GROUP.values())))
+
+
+def ingest_metrics(conn, payload, off=()):
+    """Guarda las métricas que traiga el envío (las conocidas y cualquier otra lista con fecha), menos las apagadas. Devuelve {tipo: n}."""
     got = {}
     for k, recs in payload.items():
         if k in _METRIC_SKIP or not isinstance(recs, list) or not recs or not isinstance(recs[0], dict):
             continue
         kind, fields = METRIC_KEYS.get(k, (k[:30], ()))
+        if METRIC_GROUP.get(kind) in off:
+            continue
         n = 0
         for r in recs:
             t0 = r.get("time") or r.get("start_time") or r.get("session_start_time")
@@ -2295,7 +2311,8 @@ def _sleep_brief(conn, d):
         n = W.sleep_night(conn, d)
     except Exception:
         return None
-    return {"dormido_min": n["dormido_min"], "puntos": n["puntos"], "inicio": n["inicio"], "fin": n["fin"]} if n else None
+    return {"dormido_min": n["dormido_min"], "puntos": n["puntos"], "inicio": n["inicio"], "fin": n["fin"],
+            "siesta_min": sum(x["minutos"] for x in n["siestas"]) or None} if n else None
 
 
 def hc_sessions(conn, d):

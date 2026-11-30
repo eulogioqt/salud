@@ -1,59 +1,60 @@
-// Panel de administración: estado de cada cuenta (móvil, reloj, avisos) y mandar avisos de prueba. Solo para ADMINS (lo comprueba el servidor).
+// Panel de administración (solo ADMINS, lo comprueba el servidor): mandar avisos de prueba y, por cuenta, lo justo para ver
+// si le llegan (dispositivos con avisos, último envío del móvil) y el mantenimiento plegado.
 const $ = (id) => document.getElementById(id);
 const el = (t, cls, txt) => { const e = document.createElement(t); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 async function api(m, p, b) {
   const r = await fetch(p, { method: m, headers: { "Content-Type": "application/json" }, body: b ? JSON.stringify(b) : undefined, credentials: "same-origin" });
   const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || r.status); return d;
 }
+const ago = (s) => { if (!s) return "nunca"; const m = Math.round((Date.now() - new Date(s.replace(" ", "T"))) / 60000);
+  return m < 1 ? "ahora" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`; };
 // Botón que pide confirmación con un segundo toque (sin diálogos del navegador)
 function twice(label, fn) {
   const b = el("button", "btn sm", label); let t;
   b.onclick = async () => {
     if (!b.classList.contains("conf")) { b.classList.add("conf"); b.textContent = "Confirmar"; t = setTimeout(() => { b.classList.remove("conf"); b.textContent = label; }, 4000); return; }
     clearTimeout(t); b.disabled = true; b.textContent = "…";
-    try { await fn(b); } catch (e) { alert(e.message); } finally { b.disabled = false; b.classList.remove("conf"); b.textContent = label; }
+    try { await fn(); } catch (e) { out(b, "Error: " + e.message); } finally { b.disabled = false; b.classList.remove("conf"); b.textContent = label; }
   };
   return b;
 }
-const kv = (l, v) => { const r = el("div", "adm-kv"); r.append(el("span", null, l), el("b", null, v == null || v === "" ? "—" : String(v))); return r; };
+const out = (b, t) => { const o = b.closest(".adm-acc").querySelector(".adm-out"); o.textContent = t; };
 async function load() {
   const d = await api("GET", "/api/admin/estado");
-  $("srv").textContent = "Servidor " + d.servidor + (d.version ? " · " + d.version : "");
-  const sel = $("to"); sel.length = 1;
+  $("srv").textContent = "Servidor " + d.servidor + (d.version ? " · versión " + d.version : "");
+  const sel = $("to"), cur = sel.value; sel.length = 1;
   const box = $("cuentas"); box.replaceChildren();
   for (const c of d.cuentas) {
-    sel.append(new Option(c.nombre, c.usuario));
-    const card = el("section", "card2 adm-c");
-    const h = el("div", "adm-ch"); h.append(el("h2", null, c.nombre), el("span", "faint", "@" + c.usuario));
-    const m = Object.entries(c.metricas_24h || {}).map(([k, n]) => `${k} ${n}`).join(" · ");
-    card.append(h, kv("Móvil", (c.plataforma === "ios" ? "iPhone" : c.plataforma === "android" ? "Android" : "—") + (c.ultimo_envio ? " · último envío " + c.ultimo_envio : "")),
-      kv("Datos del reloj (24 h)", m || "nada"), kv("Copias de envíos", c.copias), kv("Avisos activados en", c.dispositivos.length ? c.dispositivos.map((x) => x.ua.replace(/\(([^)]*)\).*/, "$1")).join(" | ") : "ningún dispositivo"),
-      kv("Últimos avisos", c.avisos.length ? c.avisos.map((x) => `${x.clave} (${x.ts.slice(5, 16).replace("T", " ")})`).join(" · ") : "—"),
-      kv("Último día cerrado", c.ultimo_cerrado), kv("Base de datos", c.bd_kb + " KB"), kv("Última copia de seguridad", c.copia_seguridad));
-    const acts = el("div", "adm-a");
-    const test = el("button", "btn sm", "Aviso de prueba"); test.onclick = () => send(c.usuario, "Salud", "Aviso de prueba desde el panel");
-    const env = el("button", "btn sm", "Últimos envíos del móvil"); const envBox = el("div", "adm-env");
-    env.onclick = async () => { const r = await api("GET", "/api/admin/envios?usuario=" + encodeURIComponent(c.usuario));
-      envBox.replaceChildren(...(r.envios.length ? r.envios.map((x) => el("div", null, `${x.cuando.slice(6, 8)}/${x.cuando.slice(4, 6)} ${x.cuando.slice(9, 11)}:${x.cuando.slice(11, 13)} · ` + Object.entries(x.tipos).map(([k, n]) => `${k} ${n}`).join(", "))) : [el("div", "faint", "Sin copias")])); };
-    const ag = el("div", "adm-ag");
-    const agRows = (list) => ag.replaceChildren(el("div", "adm-sub", "Conexiones"), ...(list.length ? list.map((t) => {
-      const r = el("div", "adm-agr");
-      r.append(el("b", null, t.kind === "pasos" ? "Móvil (pasos y reloj)" : (t.agent || "Agente").replace(/^./, (x) => x.toUpperCase()) + (t.via === "oauth" ? " · MCP" : "")),
-        el("span", "faint", (t.created ? "desde " + t.created.slice(0, 10) : "") + (t.used ? " · usado " + t.used.slice(5) : " · sin usar")),
-        twice("Desconectar", async () => agRows((await api("POST", "/api/admin/revocar", { usuario: c.usuario, id: t.id })).agentes)));
-      return r; }) : [el("div", "faint", "Ninguna")]));
-    agRows(c.agentes || []);
-    const bk = twice("Copia de seguridad ahora", async (b) => { const r = await api("POST", "/api/admin/copia", { usuario: c.usuario }); out.textContent = `Copia ${r.copia} (${r.kb} KB)`; });
-    const rp = twice("Reprocesar envíos del móvil", async () => { const r = await api("POST", "/api/admin/reprocesar", { usuario: c.usuario });
-      out.textContent = `${r.procesados} de ${r.copias} copias procesadas${r.errores ? ` · ${r.errores} con error` : ""} (copia de seguridad hecha antes)`; });
-    const out = el("div", "faint adm-res");
-    acts.append(test, env, bk, rp); card.append(ag, acts, out, envBox); box.append(card);
+    const nd = c.dispositivos.length;
+    sel.append(new Option(`${c.nombre} · ${nd ? nd + (nd === 1 ? " dispositivo" : " dispositivos") : "sin avisos activados"}`, c.usuario));
+    const acc = el("details", "card2 adm-acc");
+    const sum = el("summary", "adm-row");
+    const t = el("div", "adm-rt"); t.append(el("b", null, c.nombre), el("span", "faint", (nd ? `Avisos en ${nd} ${nd === 1 ? "dispositivo" : "dispositivos"}` : "Sin avisos activados") + ` · móvil: ${ago(c.ultimo_envio)}`));
+    sum.append(t, el("span", "adm-chev", "›")); acc.append(sum);
+    const kv = (l, v) => { const r = el("div", "adm-kv"); r.append(el("span", null, l), el("b", null, v == null || v === "" ? "—" : String(v))); return r; };
+    acc.append(
+      kv("Dispositivos con avisos", nd ? c.dispositivos.map((x) => x.ua.replace(/^Mozilla\/5\.0 \(([^)]*)\).*/, "$1")).join(" · ") : "ninguno"),
+      kv("Últimos avisos", c.avisos.length ? c.avisos.slice(0, 3).map((x) => `${x.clave.split(":")[0]} ${x.ts.slice(5, 16).replace("T", " ")}`).join(" · ") : "—"),
+      kv("Móvil", (c.plataforma === "ios" ? "iPhone" : c.plataforma === "android" ? "Android" : "—") + (c.ultimo_envio ? " · último envío " + ago(c.ultimo_envio) : "")),
+      kv("Agentes", (c.agentes || []).filter((x) => x.kind !== "pasos").map((x) => (x.agent || "agente") + (x.used ? ` (${ago(x.used)})` : "")).join(", ") || "ninguno"));
+    const mt = el("div", "adm-a");
+    mt.append(
+      twice("Copia de seguridad", async () => { const r = await api("POST", "/api/admin/copia", { usuario: c.usuario }); out(mt, `Copia hecha (${r.kb} KB)`); }),
+      twice("Reprocesar envíos del móvil", async () => { const r = await api("POST", "/api/admin/reprocesar", { usuario: c.usuario });
+        out(mt, `${r.procesados} de ${r.copias} copias procesadas${r.errores ? ` · ${r.errores} con error` : ""}`); }));
+    acc.append(el("div", "adm-sub", "Mantenimiento"), mt, el("div", "faint adm-out"));
+    box.append(acc);
   }
+  if ([...sel.options].some((o) => o.value === cur)) sel.value = cur;
 }
-async function send(to, ti, tx) {
-  try { const r = await api("POST", "/api/admin/push", { usuario: to, titulo: ti, texto: tx });
-    $("res").textContent = Object.entries(r.enviados).map(([u, n]) => `${u}: ${n ? n + " dispositivo(s)" : "sin dispositivos con avisos"}`).join(" · ");
-    load(); } catch (e) { $("res").textContent = "Error: " + e.message; }
+async function send() {
+  const res = $("res");
+  if (!$("tx").value.trim()) { res.className = "adm-res warn"; res.textContent = "Escribe el texto"; return; }
+  try { const r = await api("POST", "/api/admin/push", { usuario: $("to").value, titulo: $("ti").value || "Salud", texto: $("tx").value });
+    const ok = Object.values(r.enviados).reduce((a, n) => a + n, 0);
+    res.className = "adm-res " + (ok ? "ok" : "warn");
+    res.textContent = ok ? `Enviado a ${ok} ${ok === 1 ? "dispositivo" : "dispositivos"}` : "Nadie lo recibe: esa cuenta no tiene avisos activados en ningún dispositivo";
+    load(); } catch (e) { res.className = "adm-res warn"; res.textContent = "Error: " + e.message; }
 }
-$("send").onclick = () => send($("to").value, $("ti").value, $("tx").value);
+$("send").onclick = send;
 load().catch((e) => { document.body.textContent = e.message; });

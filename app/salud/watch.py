@@ -311,16 +311,46 @@ def day_hr(conn, d):
     for r in conn.execute("SELECT start_time, duration_min, title FROM workouts WHERE date=? AND deleted_at IS NULL AND start_time IS NOT NULL AND duration_min", (d,)):
         a = datetime.fromisoformat(d + "T" + r["start_time"][:5])
         ws.append({"inicio": a.strftime("%H:%M"), "fin": min(a + timedelta(minutes=r["duration_min"]), datetime.fromisoformat(d + "T23:59")).strftime("%H:%M"), "titulo": r["title"]})
+    sl = []  # sueño de ese día (la noche que acaba, siestas y la que empieza), recortado al día
+    d0, d1 = datetime.fromisoformat(d + "T00:00"), datetime.fromisoformat(d + "T23:59")
+    for r in conn.execute("SELECT start, end FROM metric_samples WHERE kind='sueno' AND end IS NOT NULL AND start<=? AND end>=?",
+                          (d + "T23:59:59", d + "T00:00:00")):
+        a, b = max(_dt(r["start"]), d0), min(_dt(r["end"]), d1)
+        if b > a:
+            sl.append({"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M")})
     mx = max(pts, key=lambda x: x[1])
     return {"serie": pts, "media": round(sum(v) / len(v)), "max": max(v), "min": min(v), "max_hora": mx[0], "muestras": len(pts),
-            "reposo": round(rest[0]) if rest else None, "entrenos": ws}
+            "reposo": round(rest[0]) if rest else None, "entrenos": ws, "sueno": sl}
 
 
 # ----------------------------------------------------------------- sueño ---
 
-def _night_rows(conn, d):
-    """Registros de sueño que acaban ese día (la noche cuenta para el día en que te despiertas)."""
+def _is_nap(r):
+    """Siesta: empieza entre las 10:00 y las 20:00 y dura 3 h o menos. No cuenta en la noche ni en su puntuación."""
+    a = _dt(r["start"])
+    b = _dt(r["end"]) if r["end"] else a
+    return 10 <= a.hour < 20 and _mins(a, b) <= 180
+
+
+def _day_sleep_rows(conn, d):
     return rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND substr(COALESCE(end, start),1,10)=? ORDER BY start", (d,)))
+
+
+def _night_rows(conn, d):
+    """Registros de sueño de la noche que acaba ese día (la noche cuenta para el día en que te despiertas), sin las siestas."""
+    return [r for r in _day_sleep_rows(conn, d) if not _is_nap(r)]
+
+
+def naps(conn, d):
+    """Siestas de ese día: [{inicio, fin, minutos}]."""
+    out = []
+    for r in _day_sleep_rows(conn, d):
+        if _is_nap(r):
+            a, b = _dt(r["start"]), _dt(r["end"] or r["start"])
+            dd = json.loads(r["data"] or "{}")
+            aw = sum(_mins(_dt(_local(x["start_time"])), _dt(_local(x["end_time"]))) for x in dd.get("stages") or [] if STAGE.get(str(x.get("stage"))) == "awake")
+            out.append({"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "minutos": round(_mins(a, b) - aw)})
+    return out
 
 
 def sleep_night(conn, d, goal_min=None):
@@ -344,6 +374,7 @@ def sleep_night(conn, d, goal_min=None):
         tot[k] += _mins(s, e)
     asleep = tot["deep"] + tot["light"] + tot["rem"]
     wakes = sum(1 for k, s, e in segs if k == "awake" and s > a and e < b)
+    wakes_long = sum(1 for k, s, e in segs if k == "awake" and s > a and e < b and _mins(s, e) >= 5)  # los de más de 5 min (referencia NSF)
     from .core import get_setting
     goal = goal_min or float(get_setting(conn, "sueno_objetivo_min") or 480)  # 8 h por defecto (adultos: 7–9 h)
 
@@ -377,12 +408,12 @@ def sleep_night(conn, d, goal_min=None):
     dr = (tot["deep"] + tot["rem"]) / asleep if asleep else 0
     p_q = 10 * min(1.0, dr / 0.4)
     return {"fecha": d, "inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "dormido_min": round(asleep), "en_cama_min": round(_mins(a, b)),
-            "fases_min": {k: round(v) for k, v in tot.items()}, "despertares": wakes, "objetivo_min": round(goal),
+            "fases_min": {k: round(v) for k, v in tot.items()}, "despertares": wakes, "despertares_largos": wakes_long, "objetivo_min": round(goal),
             "puntos": round(p_dur + p_cont + p_reg + p_q), "partes": {"duracion": round(p_dur), "continuidad": round(p_cont), "regularidad": round(p_reg), "fases": round(p_q)},
             "desvio_hora_min": round(dev) if prev else None,
             "segmentos": [[k, s.strftime("%H:%M"), e.strftime("%H:%M")] for k, s, e in segs],
             "fc": avg("fc"), "hrv": avg("hrv"), "resp": avg("resp"), "spo2": avg("spo2"),
-            "hrv_base": round(sum(hb) / len(hb), 1) if len(hb) >= 3 else None, "hrv_noches": len(hb)}
+            "hrv_base": round(sum(hb) / len(hb), 1) if len(hb) >= 3 else None, "hrv_noches": len(hb), "siestas": naps(conn, d)}
 
 
 def _local(iso):
@@ -476,7 +507,14 @@ def fc_range(conn, days=30):
         if r[2] or rest:
             out.append({"fecha": d, "reposo": round(rest[0]) if rest else None, "media": round(r[0]) if r[0] else None, "max": round(r[1]) if r[1] else None})
     rv = [x["reposo"] for x in out if x["reposo"]]
-    return {"dias": out, "reposo_media": round(sum(rv) / len(rv)) if rv else None, "reposo_ultimo": rv[-1] if rv else None}
+    p = _profile(conn, t)
+    obs = conn.execute("SELECT MAX(value) FROM metric_samples WHERE kind='fc' AND start>=?", (shift(t, -365),)).fetchone()[0]
+    half = len(rv) // 2
+    return {"dias": out, "reposo_media": round(sum(rv) / len(rv)) if rv else None, "reposo_ultimo": rv[-1] if rv else None,
+            "tendencia": round(sum(rv[half:]) / len(rv[half:]) - sum(rv[:half]) / len(rv[:half]), 1) if half >= 3 else None,
+            "perfil": {"edad": p["age"], "sexo": p["sex"], "fc_max_usada": int(p["hrmax"]), "fc_max_formula": round(208 - 0.7 * p["age"]) if p["age"] else None,
+                       "fc_max_observada": round(obs) if obs else None},
+            "fuera_de_rango": [x["fecha"] for x in out if x["reposo"] and (x["reposo"] > 100 or x["reposo"] < 40)]}
 
 
 def recovery_range(conn, days=30):

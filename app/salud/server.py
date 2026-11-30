@@ -481,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
             user = auth.session_user(MULTI, self._cookie_token())
             if not user:
                 return self._send(401, {"error": "Inicia sesión", "login": True})
-            if method == "POST" and body.get("off") in ("pasos", "bascula", "entreno", "reloj"):  # desconectar/conectar un tipo
+            if method == "POST" and body.get("off") in core.MOVIL_OFF_KEYS:  # desconectar/conectar un tipo
                 conn, lock = user_ctx(user)
                 with lock:
                     off = {x for x in (core.get_setting(conn, "movil_off") or "").split(",") if x}

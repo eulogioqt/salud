@@ -1603,7 +1603,7 @@ function wkHrBlock(w, hr) {
   const NS = "http://www.w3.org/2000/svg", E = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const pts = hr.serie.map(([t, v]) => [((+t.slice(0, 2)) * 3600 + (+t.slice(3, 5)) * 60 + (+t.slice(6, 8) || 0)) / 60, v]);
   const t0 = pts[0][0], t1 = pts[pts.length - 1][0] || t0 + 1;
-  const W = 640, H = 170, P = { l: 30, r: 6, t: 8, b: 30 }, lo = Math.max(40, Math.min(...pts.map((p) => p[1])) - 10), hi = Math.max(hr.fc_max_ref, ...pts.map((p) => p[1])) + 2;
+  const W = 640, H = 160, P = { l: 30, r: 6, t: 8, b: 20 }, lo = Math.max(40, Math.min(...pts.map((p) => p[1])) - 10), hi = Math.max(hr.fc_max_ref, ...pts.map((p) => p[1])) + 2;
   const x = (t) => P.l + ((t - t0) / Math.max(1, t1 - t0)) * (W - P.l - P.r), y = (v) => P.t + (1 - (v - lo) / (hi - lo)) * (H - P.t - P.b);
   const svg = E("svg", { viewBox: `0 0 ${W} ${H}`, class: "hrch", preserveAspectRatio: "none" });
   for (const z of hr.zonas) if (z.hasta > lo) svg.append(E("rect", { x: P.l, width: W - P.l - P.r, y: y(Math.min(hi, z.hasta + 1)), height: Math.max(0, y(Math.max(lo, z.desde)) - y(Math.min(hi, z.hasta + 1))), fill: ZCOL[z.zona], "fill-opacity": 0.1 }));
@@ -1612,11 +1612,6 @@ function wkHrBlock(w, hr) {
   // Picos (cada esfuerzo): solo con pulsaciones continuas (más de una por minuto); con una por minuto no son fiables
   const pk = hr.cada_s && hr.cada_s < 30 ? (hr.picos || []).map((t) => (+t.slice(0, 2)) * 60 + (+t.slice(3, 5))) : [];
   for (const m of pk) { const v = (pts.find((p) => Math.abs(p[0] - m) < 0.6) || [0, 0])[1]; if (v) svg.append(E("circle", { cx: x(m), cy: y(v) - 5, r: 2.6, class: "hrpk" })); }
-  // ejercicios en orden, repartidos por su número de series de trabajo (Hevy no da la hora de cada serie)
-  const exs = w.exercises.map((e) => [e.name, e.sets.filter((s_) => s_.type !== "calentamiento").length]).filter((e) => e[1]);
-  const tot = exs.reduce((a, e) => a + e[1], 0) || 1, PAL = ["#4f7fd9", "#e0913a", "#9b7fd1", "#4fa7a0", "#d9473f", "#c9a227", "#7a8b99"];
-  let a = t0;
-  exs.forEach(([n, k], i) => { const b = a + (t1 - t0) * k / tot; const r = E("rect", { x: x(a) + 1, width: Math.max(1, x(b) - x(a) - 2), y: H - P.b + 6, height: 7, rx: 3, fill: PAL[i % PAL.length] }); const ti = E("title", {}); ti.textContent = dispName(n); r.append(ti); svg.append(r); a = b; });
   for (const [t, al] of [[t0, "start"], [(t0 + t1) / 2, "middle"], [t1, "end"]]) { const tt = E("text", { x: x(t), y: H - 4, class: "hrt", "text-anchor": al }); tt.textContent = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(Math.round(t % 60)).padStart(2, "0")}`; svg.append(tt); }
   const zMax = Math.max(1, ...hr.zonas.map((z) => z.min)), zTot = hr.zonas.reduce((q, z) => q + z.min, 0) || 1;
   const k = hr.kcal;
@@ -1625,8 +1620,7 @@ function wkHrBlock(w, hr) {
     h("div", { class: "hrb-h" }, h("b", null, "Pulsaciones"), h("span", { class: "faint" }, `${hr.inicio}–${hr.fin} · reloj`)),
     h("div", { class: "hr3" }, ...[["Media", hr.media], ["Máx.", hr.max], ["Mín.", hr.min]].map(([l, v]) => h("div", null, h("span", null, l), h("b", { class: "num" }, String(v), h("small", null, " lpm"))))),
     svg,
-    h("div", { class: "hrleg" }, ...exs.map(([n], i) => h("span", null, h("i", { style: { background: PAL[i % PAL.length] } }), dispName(n))),
-      pk.length ? h("span", { class: "faint" }, h("i", { class: "pkd" }), `${pk.length} esfuerzos` + (hr.series_trabajo ? ` · ${hr.series_trabajo} series` : "")) : null),
+    pk.length ? h("div", { class: "hrleg" }, h("span", { class: "faint" }, h("i", { class: "pkd" }), `${pk.length} esfuerzos` + (hr.series_trabajo ? ` · ${hr.series_trabajo} series` : ""))) : null,
     h("div", { class: "hrb-st" }, "Zonas"),
     h("div", { class: "hrz" }, ...hr.zonas.slice().reverse().map((z) => h("div", { class: "hrz-r" },
       h("span", { class: "hrz-n" }, h("i", { style: { background: ZCOL[z.zona] } }), z.nombre), h("span", { class: "hrz-l faint num" }, `${z.desde}–${z.hasta}`),

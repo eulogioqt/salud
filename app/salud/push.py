@@ -24,10 +24,25 @@ KINDS = {
     "pildora": ("Píldora", "A su hora, si no está marcada", True),
     "suplementos": ("Suplementos", "A su hora, si no están marcados", True),
     "entreno": ("Entreno sin subir", "Cuando el reloj detecta uno que no está en Hevy", True),
-    "cierre": ("Días sin cerrar", "A las 11:00, uno al día mientras quede alguno", True),
-    "pesaje": ("Pesaje", "A las 9:00, si hace 3 días que no te pesas", False),
-    "pasos": ("Pasos", "A las 20:30, si te faltan menos de 3.000 para el objetivo", False),
+    "cierre": ("Días sin cerrar", "A las {hora}, uno al día mientras quede alguno", True),
+    "pesaje": ("Pesaje", "A las {hora}, si hace {dias} días que no te pesas", False),
+    "pasos": ("Pasos", "A las {hora}, si te faltan menos de {faltan} para el objetivo", False),
 }
+# Lo que se puede cambiar de cada aviso (pulsando en él), con su valor por defecto
+PARAMS = {"cierre": {"hora": "11:00"}, "pesaje": {"hora": "09:00", "dias": 3}, "pasos": {"hora": "20:30", "faltan": 3000}}
+
+
+def _params(cur, k):
+    out = dict(PARAMS.get(k, {}))
+    for p in out:
+        v = cur.get("%s_%s" % (k, p))
+        if v is not None:
+            out[p] = v
+    return out
+
+
+def _fmt_n(n):
+    return format(int(n), ",").replace(",", ".")
 _is_pill = lambda x: "píldora" in (x.get("name") or "").lower() or "pildora" in (x.get("name") or "").lower()
 
 
@@ -126,13 +141,35 @@ def prefs(conn):
     from .core import get_setting, supplements
     cur = json.loads(get_setting(conn, "avisos") or "{}")
     pill = any(_is_pill(x) for x in supplements(conn)) or (get_setting(conn, "ciclo_metodo") == "pildora")
-    return {k: {"titulo": t, "cuando": w, "on": bool(cur.get(k, d))} for k, (t, w, d) in KINDS.items() if k != "pildora" or pill}
+    out = {}
+    for k, (t, w, d) in KINDS.items():
+        if k == "pildora" and not pill:
+            continue
+        pa = _params(cur, k)
+        out[k] = {"titulo": t, "cuando": w.format(**{x: (_fmt_n(v) if isinstance(v, int) and v >= 1000 else v) for x, v in pa.items()}), "on": bool(cur.get(k, d))}
+        if pa:
+            out[k]["ajustes"] = pa
+    return out
 
 
 def set_prefs(conn, data, source="web"):
     from .core import set_setting, get_setting
     cur = json.loads(get_setting(conn, "avisos") or "{}")
+    import re
     cur.update({k: bool(v) for k, v in data.items() if k in KINDS})
+    for k, ps in PARAMS.items():  # hora (HH:MM), días (1–14) y pasos que faltan (500–10.000)
+        for p in ps:
+            v = data.get("%s_%s" % (k, p))
+            if v is None:
+                continue
+            if p == "hora":
+                if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", str(v)):
+                    from .db import ValidationError
+                    raise ValidationError("Hora no válida")
+                cur["%s_%s" % (k, p)] = str(v)
+            else:
+                lo, hi = (1, 14) if p == "dias" else (500, 10000)
+                cur["%s_%s" % (k, p)] = max(lo, min(hi, int(float(v))))
     set_setting(conn, "avisos", json.dumps(cur), source)
     return prefs(conn)
 
@@ -158,7 +195,9 @@ def notify(base_dir, conn, title, body, url="/", tag=None, key=None):
 def due(conn, now):
     """Avisos que tocan ahora: [(clave única, título, texto, url)]. Se decide en el momento con los datos de ese instante."""
     from . import core, watch
-    p = {k: v["on"] for k, v in prefs(conn).items()}
+    pr = prefs(conn)
+    p = {k: v["on"] for k, v in pr.items()}
+    aj = {k: v.get("ajustes", {}) for k, v in pr.items()}
     p.setdefault("pildora", False)
     d, hm = now.date().isoformat(), now.strftime("%H:%M")
     out = []
@@ -167,13 +206,13 @@ def due(conn, now):
         k = "pildora" if _is_pill(x) else "suplementos"
         if p.get(k) and x.get("due") and x.get("supp_notify") and x.get("supp_time") and x["supp_time"][:5] <= hm and not taken.get(x["id"]):
             out.append(("supp:%s:%s" % (x["id"], d), x["name"], "Toca tomarla" if k == "pildora" else "Toca tomarlo", "/"))
-    if p.get("pasos") and hm >= "20:30":
+    if p.get("pasos") and hm >= aj["pasos"]["hora"]:
         st = core.get_day_row(conn, d)
         goal = int(float(core.settings(conn).get("objetivo_pasos") or 8000))
         n = (st or {}).get("steps") or 0
-        if 0 < goal - n <= 3000:
+        if 0 < goal - n <= aj["pasos"]["faltan"]:
             out.append(("pasos:" + d, "Pasos", "Te faltan %s para los %s" % (format(goal - n, ",").replace(",", "."), format(goal, ",").replace(",", ".")), "/"))
-    if p["cierre"] and hm >= "11:00":  # una vez al día mientras queden días sin cerrar (de la última semana, con algo apuntado)
+    if p["cierre"] and hm >= aj["cierre"]["hora"]:  # una vez al día mientras queden días sin cerrar (de la última semana, con algo apuntado)
         op = [r[0] for r in conn.execute("SELECT DISTINCT d.date FROM days d JOIN entries e ON e.date=d.date AND e.deleted_at IS NULL "
                                          "WHERE d.status<>'cerrado' AND d.date<? AND d.date>=? ORDER BY d.date", (d, core.shift(d, -7)))]
         if op:
@@ -182,9 +221,9 @@ def due(conn, now):
     if p["entreno"]:
         for g in watch.pending(conn, 2):
             out.append(("entreno:%s" % g["id"], "Entreno sin subir", "%s · %s–%s · %d min" % (g["titulo"] or g["tipo"].capitalize(), g["inicio"], g["fin"], g["minutos"]), "/#/dia/" + g["fecha"]))
-    if p["pesaje"] and hm >= "09:00":
+    if p["pesaje"] and hm >= aj["pesaje"]["hora"]:
         last = conn.execute("SELECT MAX(date) FROM days WHERE weight_kg IS NOT NULL").fetchone()[0]
-        if last and last <= core.shift(d, -3):
+        if last and last <= core.shift(d, -aj["pesaje"]["dias"]):
             out.append(("pesaje:" + d, "Pesaje", "Hace %d días que no te pesas" % ((now.date() - __import__("datetime").date.fromisoformat(last)).days), "/"))
     return out
 
