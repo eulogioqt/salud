@@ -376,7 +376,11 @@ const lblSeal = (big) => h("span", { class: "lbls" + (big ? " big" : ""), "data-
 const withSeal = (el) => el;
 const isOffF = (f) => /^open food facts/i.test((f && f.source) || "");
 // En las listas: «OFF» pequeño en verde para lo que viene de Open Food Facts (como el ≈ ámbar para lo estimado)
-const offMini = (f) => (isLbl(f) && isOffF(f) ? h("span", { class: "n-b off", "data-tip": "Valores de Open Food Facts\nCopiados por su código de barras" }, "OFF") : null);
+// Distintivos junto al nombre (todos iguales de forma, cada uno su color): ≈ ámbar valores estimados · ojo gris cantidad a ojo ·
+// código de barras verde valores de Open Food Facts. Mantener pulsado o pasar el ratón: qué significa.
+const BAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6v12M7.5 6v12M11 6v12M14 6v12M16.5 6v12M20 6v12"/></svg>';
+const offMini = (f) => (isLbl(f) && isOffF(f) ? h("span", { class: "n-b off", "data-tip": "Valores de Open Food Facts\nCopiados de la etiqueta por su código de barras", html: BAR_SVG }) : null);
+const eyeB = () => h("span", { class: "n-b eye", "data-tip": EYE_TIP, html: EYE_SVG });
 const srcPill = (f) => h("span", { class: "n-b lbl big", "data-tip": isOffF(f) ? "Valores de la etiqueta\nDe Open Food Facts, por su código de barras" : "Valores de la etiqueta\nCopiados del envase" },
   h("b", null, isOffF(f) ? "Open Food Facts" : "Etiqueta"));
 // ---------------------------------------------------- piezas comunes de las fichas de comida
@@ -417,10 +421,17 @@ function timePill(val, nowBtn = true) {
 }
 const whenPills = (meal, time, right) => h("div", { class: "n-when" }, meal.el, time.el, right || null);
 // kcal grandes y las tres casillas de macros (las mismas en todas las fichas)
+// kcal grandes con las etiquetas P/C/G al lado (las mismas que en las comidas de Hoy)
 function kcalBig(n, extra) {
-  return h("div", { class: "n-sum" }, h("b", { class: "num" }, v(n, "kcal"), h("small", null, "kcal")), extra || null);
+  n = n || {};
+  const g = (f) => v(n, f, n[f] != null && n[f] < 10 && n[f] % 1 ? 1 : 0);
+  return h("div", { class: "n-sum" }, h("div", { class: "n-sum-l" }, h("b", { class: "num" }, v(n, "kcal"), h("small", null, "kcal")),
+    h("div", { class: "mchips num" }, h("i", { class: "p" }, g("protein_g")), h("i", { class: "c" }, g("carbs_g")), h("i", { class: "g" }, g("fat_g")))), extra || null);
 }
-function macroTiles(n) {
+function macroTiles(n) {  // ya van junto a las kcal (kcalBig): no se repiten
+  return document.createTextNode("");
+}
+function macroTilesOld(n) {
   return h("div", { class: "n-mac" }, [["p", "Proteína", "protein_g"], ["c", "Carbos", "carbs_g"], ["g", "Grasas", "fat_g"]].map(([k, l, f]) =>
     h("div", null, h("span", null, h("i", { class: "d-" + k }), l), h("b", { class: "num" }, v(n, f, n && n[f] != null && n[f] < 10 ? 1 : 0), " g"))));
 }
@@ -445,6 +456,8 @@ function viewHoy() {
   const isToday = st.date === st.today;
   const head = h("div", { class: "dayhead" },
     h("button", { class: "icon-btn", onclick: () => goDay(addDays(S.date, -1)), title: "Día anterior" }, icon("left")),
+    (() => { const dp = h("input", { type: "date", class: "dh-pick", max: st.today, value: st.date, "aria-label": "Ir a un día", onchange: (e) => e.target.value && goDay(e.target.value) });
+      return h("button", { class: "dh-cal icon-btn", title: "Ir a un día", onclick: () => { try { dp.showPicker(); } catch (_) { dp.focus(); dp.click(); } } }, icon("cal"), dp); })(),
     h("div", { class: "dh-t" }, h("h1", null, isToday ? "Hoy" : [h("span", { class: "dl-l" }, dateLabel(st.date)), h("span", { class: "dl-s" }, dateLabel(st.date, { weekday: "short", day: "numeric", month: "short" }))]),
       isToday ? h("span", { class: "muted", style: { fontSize: "14px" } }, dateLabel(st.date, { weekday: "short", day: "numeric", month: "short" })) : null),
     h("button", { class: "icon-btn", onclick: () => goDay(addDays(S.date, 1)), title: "Día siguiente", disabled: S.date >= st.today }, icon("right")),
@@ -1052,7 +1065,7 @@ async function mobileSheet(forced) {
     ];
     const status = h("div", { class: "mv-status" + (done ? " ok" : "") }, h("span", { class: "pc-dot " + (done ? "ok" : "off") }),
       h("span", null, done ? `Conectado · último envío ${agoTxt(last)}` : "Aún no ha llegado nada: aquí pondrá «Conectado» con el primer envío."));
-    const types = [["pasos", "👟", "Pasos", info.pasos_ultimo], ["bascula", "⚖", "Báscula", info.bascula], ["entreno", "🏋", "Entrenos", info.entreno_ultimo]];
+    const types = [["pasos", "👟", "Pasos", info.pasos_ultimo], ["bascula", "⚖", "Báscula", info.bascula], ["entreno", "🏋", "Entrenos", info.entreno_ultimo], ["reloj", "⌚", "Reloj: pulsaciones, sueño, oxígeno…", info.reloj_ultimo]];
     const what = h("div", null, h("div", { class: "sec-t" }, "Qué llega"), h("div", { class: "mv-types" }, types.map(([k, ic, t, l]) =>
       h("label", { class: "mv-type" + (isOff(k) ? " off" : "") }, h("span", { class: "mv-ic" }, ic),
         h("span", { class: "grow" }, h("b", null, t), h("span", { class: "faint sm" }, isOff(k) ? "Apagado" : l ? "Último " + whenTxt(l) : "Aún nada")),
@@ -1166,6 +1179,15 @@ function stepsSheet(st) {
   setTimeout(() => { inp.focus(); inp.select(); }, 60);
 }
 
+// Botones de un entreno detectado (los mismos en la ficha del entreno del día y al cerrar): asociar a uno subido, guardarlo con
+// los datos del reloj (para quien no usa Hevy) o descartarlo. Descartar no borra pulsaciones ni pasos.
+function detActions(id, ws, done) {
+  const go = async (acc, body) => { await act(() => api("POST", `/api/sessions/${id}/${acc}`, body || {}), { descartar: "Descartado", asociar: "Asociado", importar: "Guardado" }[acc]); done && done(); };
+  const asoc = ws && ws.length ? h("label", { class: "btn sm det-sel" }, "Es este…", icon("chev"), h("select", { onchange: (e) => e.target.value && go("asociar", { workout_id: +e.target.value }) },
+    h("option", { value: "" }, "Es el mismo que…"), ws.map((w) => h("option", { value: w.id }, `${w.title}${w.start_time ? " · " + w.start_time : ""}`)))) : null;
+  return h("div", { class: "det-g-a" }, asoc, h("button", { class: "btn sm", title: "Crea el entreno con lo que midió el reloj (duración y pulsaciones), sin Hevy", onclick: () => go("importar") }, "Guardar sin Hevy"),
+    h("span", { class: "grow" }), h("button", { class: "btn sm ghost", onclick: () => go("descartar") }, "Descartar"));
+}
 async function trainingDaySheet(st) {
   const ws = st.workouts || [];
   const det = ((await api("GET", "/api/sessions?fecha=" + st.date).catch(() => null)) || {}).detectados || [];
@@ -1175,15 +1197,12 @@ async function trainingDaySheet(st) {
   const closed = st.status === "cerrado", rest = st.day.rest_day === 1;
   const trainOn = !!(S.pasos || {}).entreno_ultimo && !((S.pasos || {}).off || []).includes("entreno");
   const TT = { fuerza: "Fuerza", carrera: "Carrera", bici: "Bici", hiit: "HIIT", calistenia: "Calistenia", "natación": "Natación", yoga: "Yoga", entreno: "Entreno" };
-  const doIt = async (g, acc, body) => { await act(() => api("POST", `/api/sessions/${g.id}/${acc}`, body || {}), { descartar: "Descartado", recuperar: "Recuperado", asociar: "Asociado", importar: "Añadido" }[acc]); sh.close(); };
+  const doIt = async (g, acc, body) => { await act(() => api("POST", `/api/sessions/${g.id}/${acc}`, body || {}), "Recuperado"); sh.close(); };
   const detCard = (g) => {
-    const asoc = ws.length ? h("label", { class: "btn sm det-sel" }, "Asociar", icon("chev"), h("select", { onchange: (e) => e.target.value && doIt(g, "asociar", { workout_id: +e.target.value }) },
-      h("option", { value: "" }, "Asociar a…"), ws.map((w) => h("option", { value: w.id }, `${w.title}${w.start_time ? " · " + w.start_time : ""}`)))) : null;
     return h("div", { class: "det-g" },
       h("div", { class: "det-g-h" }, h("span", { class: "det-i" }, "!"), h("div", { class: "grow" }, h("b", null, g.titulo || TT[g.tipo] || "Entreno"),
         h("span", null, `${g.inicio}–${g.fin} · ${fmt(g.minutos)} min · ${g.origen}`))),
-      closed ? null : h("div", { class: "det-g-a" }, asoc, h("button", { class: "btn sm", onclick: () => doIt(g, "importar") }, "Añadir"),
-        h("span", { class: "grow" }), h("button", { class: "btn sm ghost", onclick: () => doIt(g, "descartar") }, "Descartar")));
+      closed ? null : detActions(g.id, ws, () => sh.close()));
   };
   const detBlock = pend.length || desc.length ? h("div", { class: "det-list" },
     pend.length ? h("div", { class: "det-st" }, pend.length > 1 ? `${pend.length} entrenos detectados sin subir` : "Entreno detectado sin subir") : null,
@@ -1363,8 +1382,8 @@ function mealBlock(st, meal, closed) {
     const qty = est && e.unit_label === "ración estimada" ? "" : e.unit_label;
     return h("div", { class: "n-row click" + (child ? " kid" : ""), onclick: (ev) => { ev.stopPropagation(); closed ? entryInfo(e) : entrySheet(e); } },
       entryPhoto(e, fo),
-      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, fo.id && e.name === fo.name ? dname(fo) : e.name), estOf(e) ? bEst() : offMini(fo)),
-        qty || e.qty_est ? h("span", { class: "s" }, e.qty_est && !est ? eyeMark() : null, qty || "") : null),
+      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, fo.id && e.name === fo.name ? dname(fo) : e.name), estOf(e) ? bEst() : offMini(fo), e.qty_est && !est ? eyeB() : null),
+        qty ? h("span", { class: "s" }, qty) : null),
       h("span", { class: "kc num" }, v(e, "kcal"), h("small", null, "kcal"))); };
   const list = h("div", { class: "n-list" });
   const es = m.entries;
@@ -1688,19 +1707,21 @@ function templateForm(t, init) {
   const total = () => sumN(rows.filter((r) => r.on && r.qty > 0).map((r) => { const u = (food(r.it.food_id).units || []).find((x) => x.key === r.it.unit_key); return u ? scaleN(u.per, r.qty) : { kcal: null, protein_g: null, carbs_g: null, fat_g: null }; }));
   const draw = () => { const n = total(); sumEl.replaceChildren(kcalBig(n), macroTiles(n)); if (form.onTotal) form.onTotal(n); };
   const fq = (x) => String(Math.round(x * 10) / 10).replace(".", ",");
-  // Cuánto te sirves: raciones (de las que salen) o, si la receta tiene su peso cocinado, gramos de lo cocinado
-  let byG = false;
-  const serv = h("input", { class: "num", value: "1", inputMode: "decimal", "aria-label": "Cantidad" });
-  const share = () => { const k = parseNum(serv.value); return k > 0 ? (byG ? k / t.cooked_g : k / nServ) : null; };  // parte de la receta entera
+  // Cuánto te sirves: qué parte de la receta (toda, la mitad, un cuarto…) o, si tiene su peso al terminar, los gramos que te sirves
+  let share_ = nServ > 1 ? 1 / nServ : 1, byG = false;
+  const serv = h("input", { class: "num", value: "", inputMode: "decimal", "aria-label": "Gramos" });
+  const share = () => byG ? (parseNum(serv.value) > 0 ? parseNum(serv.value) / t.cooked_g : null) : share_;
   const setServ = () => { const f = share(); if (f == null) return; rows.forEach((r) => { r.qty = r.it.quantity * f; r.inp.value = fq(r.qty); }); draw(); };
   serv.addEventListener("input", setServ);
-  const stepServ = (d) => { const k = parseNum(serv.value) || 1;
-    const n = byG ? Math.max(10, Math.round((k + d * 10) / 10) * 10) : Math.max(0.5, Math.round((k + d * (k < 1 || (d < 0 && k <= 1) ? 0.5 : 1)) * 2) / 2);
-    serv.value = fq(n); setServ(); };
-  const unitEl = t.cooked_g > 0 ? h("label", { class: "n-unit" }, h("select", { "aria-label": "Unidad", onchange: (e) => {
-      const f = share(); byG = e.target.value === "g"; serv.value = fq(f == null ? (byG ? t.cooked_g / nServ : 1) : byG ? Math.round(f * t.cooked_g) : f * nServ); setServ(); } },
-      h("option", { value: "r" }, nServ > 1 ? `ración (de ${fmt(nServ, 1)})` : "ración"), h("option", { value: "g" }, `gramos de los ${fmt(t.cooked_g)} g`)), icon("chev"))
-    : h("div", { class: "n-unit static" }, h("span", null, "ración", nServ > 1 ? h("small", null, ` · de ${fmt(nServ, 1)}`) : null));
+  const stepServ = (d) => { const k = parseNum(serv.value) || 0; serv.value = fq(Math.max(10, Math.round((k + d * 10) / 10) * 10)); setServ(); };
+  const FR = [[1, "Toda"], [1 / 2, "½"], [1 / 3, "⅓"], [1 / 4, "¼"], [1 / 6, "⅙"], [1 / 8, "⅛"]];
+  if (nServ > 1 && !FR.some(([x]) => Math.abs(x - 1 / nServ) < 1e-6)) FR.push([1 / nServ, `1/${fmt(nServ)}`]);
+  const gBox = h("div", { class: "n-amt hidden" }, stepperEl(serv, stepServ), h("div", { class: "n-unit static" }, h("span", null, "g", h("small", null, ` · de ${fmt(t.cooked_g || 0)} g`))));
+  const chips = h("div", { class: "n-frac" });
+  const drawChips = () => chips.replaceChildren(...FR.map(([x, l]) => h("button", { type: "button", class: !byG && Math.abs(share_ - x) < 1e-6 ? "on" : "", onclick: () => { byG = false; share_ = x; gBox.classList.add("hidden"); drawChips(); setServ(); } }, l)),
+    t.cooked_g > 0 ? h("button", { type: "button", class: byG ? "on" : "", onclick: () => { byG = true; if (!serv.value) serv.value = fq(Math.round(share_ * t.cooked_g)); gBox.classList.remove("hidden"); drawChips(); setServ(); } }, "En gramos") : null);
+  drawChips();
+  const unitEl = h("div", null, chips, gBox);
   const meal = mealPill(init.meal), time = timePill(init.time);
   const items = rows.map((r) => {
     const f = food(r.it.food_id); const u = (f.units || []).find((x) => x.key === r.it.unit_key) || { label: r.it.unit_key, key: r.it.unit_key };
@@ -1715,8 +1736,8 @@ function templateForm(t, init) {
     h("span", null, rows.map((r) => dname(food(r.it.food_id))).join(", ")), icon("chev")), h("div", { class: "n-fold-b" }, items));
   form.el = h("div", null,
     nHead(mono(t.name, "habitual", t.image, true), t.name,
-      ["Receta", nServ > 1 ? `salen ${fmt(nServ, 1)} raciones` : "1 ración", t.cooked_g ? `${fmt(t.cooked_g)} g cocinada` : null].filter(Boolean).join(" · ")),
-    h("div", { class: "n-amt" }, stepperEl(serv, stepServ), unitEl),
+      ["Receta", `${t.items.length} alimentos`, t.cooked_g ? `${fmt(t.cooked_g)} g al terminar` : null].filter(Boolean).join(" · ")),
+    h("div", { class: "n-q" }, h("span", { class: "faint" }, "Te has comido"), unitEl),
     sumEl, fold, whenPills(meal, time));
   form.total = total;
   form.value = () => {
@@ -1817,28 +1838,50 @@ const brandShortOf = (f) => (f.display && f.display !== f.name ? null : f.brand)
 
 // Comida fuera (un plato o una bebida estimados): qué es, cuánto, kcal y macros; el rango y los detalles, plegados
 function estimateFields(init) {
+  // Comida fuera: qué es, cuánto (gramos a ojo, raciones o unidades) y los valores estimados por 100 g (o por ración/unidad);
+  // el total sale solo. Al editar una ya apuntada, sus valores son los de «1 ración».
   const name = h("input", { class: "input", placeholder: "Ej.: ensaladilla rusa", value: init.name || "" });
-  const qty = h("input", { class: "input", placeholder: "Ej.: media ración", value: init.unit_label && init.unit_label !== "ración estimada" ? init.unit_label : "" });
-  const num = (k, ph) => h("input", { class: "input num", inputMode: "decimal", placeholder: ph || "?", value: init[k] == null ? "" : String(init[k]).replace(".", ",") });
+  const m0 = /^~?\s*(\d+(?:[.,]\d+)?)\s*g$/.exec((init.unit_label || "").trim());
+  let unit = m0 ? "g" : init.kcal != null ? "r" : "g";
+  const q = h("input", { class: "num", inputMode: "decimal", value: m0 ? m0[1] : init.kcal != null ? "1" : "", placeholder: unit === "g" ? "g" : "1", "aria-label": "Cantidad" });
+  const base = m0 ? 100 / parseNum(m0[1]) : 1;  // valores guardados (totales) → por 100 g o por 1
+  const num = (k, ph) => h("input", { class: "input num", inputMode: "decimal", placeholder: ph || "?", value: init[k] == null ? "" : String(Math.round(init[k] * base * 10) / 10).replace(".", ",") });
   const kc = num("kcal"), p = num("protein_g", "g"), c = num("carbs_g", "g"), g = num("fat_g", "g"), mn = num("kcal_min", "kcal"), mx = num("kcal_max", "kcal");
+  if (m0) { mn.value = init.kcal_min == null ? "" : String(init.kcal_min).replace(".", ","); mx.value = init.kcal_max == null ? "" : String(init.kcal_max).replace(".", ","); }
   const nota = h("input", { class: "input", placeholder: "Ingredientes, sitio, aceite…", value: init.note || "" });
   const meal = mealPill(init.meal), time = timePill(init.time);
+  const sel = h("select", { "aria-label": "Unidad", onchange: (e) => { unit = e.target.value; per.textContent = unit === "g" ? "Valores por 100 g" : unit === "r" ? "Valores por ración" : "Valores por unidad"; q.placeholder = unit === "g" ? "g" : "1"; draw(); } },
+    h("option", { value: "g", selected: unit === "g" }, "gramos (a ojo)"), h("option", { value: "r", selected: unit === "r" }, "raciones"), h("option", { value: "u" }, "unidades"));
+  const per = h("b", null, unit === "g" ? "Valores por 100 g" : "Valores por ración");
+  const factor = () => { const x = parseNum(q.value); return x > 0 ? (unit === "g" ? x / 100 : x) : null; };
+  const tot = () => { const f_ = factor(); const t = (el) => { const x = parseNum(el.value); return f_ == null || !(x >= 0) || el.value === "" ? null : Math.round(x * f_ * 10) / 10; };
+    return { kcal: t(kc), protein_g: t(p), carbs_g: t(c), fat_g: t(g) }; };
+  const sumEl = h("div");
+  const f = { onTotal: null };
+  const draw = () => { const n = tot(); sumEl.replaceChildren(kcalBig(n)); f.onTotal && f.onTotal(n.kcal); };
+  [q, kc, p, c, g].forEach((el) => el.addEventListener("input", draw));
+  const stepQ = (d) => { const x = parseNum(q.value) || 0; q.value = fmt(Math.max(unit === "g" ? 10 : 0.5, x + d * (unit === "g" ? 25 : x < 1 || (d < 0 && x <= 1) ? 0.5 : 1)), 1); draw(); };
   const open = init.kcal_min != null || init.kcal_max != null || !!init.note;
   const more = h("div", { class: "n-morebox" + (open ? "" : " hidden") },
-    h("div", { class: "n-grid2" }, field("Mínimo", mn), field("Máximo", mx)), field("Detalles", nota));
-  const moreBtn = h("button", { type: "button", class: "n-more" + (open ? " hidden" : ""), onclick: () => { more.classList.remove("hidden"); moreBtn.classList.add("hidden"); mn.focus(); } }, icon("plus"), "Rango y detalles");
-  const f = { onTotal: null };
-  kc.addEventListener("input", () => f.onTotal && f.onTotal(parseNum(kc.value) > 0 ? parseNum(kc.value) : null));
+    h("div", { class: "n-grid2" }, field("Mínimo (kcal del total)", mn), field("Máximo", mx)), field("Detalles", nota));
+  const moreBtn = h("button", { type: "button", class: "n-more" + (open ? " hidden" : ""), onclick: () => { more.classList.remove("hidden"); moreBtn.classList.add("hidden"); mn.focus(); } }, icon("plus"), "Margen y detalles");
   f.el = h("div", { class: "n-est" },
-    h("div", { class: "n-grid2" }, field("Qué es", name), field("Cantidad", qty)),
-    h("div", { class: "n-grid4" }, h("div", { class: "field big" }, h("label", { class: "f" }, "kcal"), kc), field("Proteína", p), field("Carbos", c), field("Grasas", g)),
+    field("Qué es", name),
+    h("div", { class: "n-amt" }, stepperEl(q, stepQ), h("label", { class: "n-unit" }, sel, icon("chev"))),
+    sumEl,
+    h("div", { class: "n-per" }, per, h("span", { class: "faint" }, "estimados")),
+    h("div", { class: "n-grid4" }, field("kcal", kc), field("Proteína", p), field("Carbos", c), field("Grasas", g)),
     moreBtn, more, whenPills(meal, time));
+  draw();
   setTimeout(() => (init.name ? kc : name).focus(), 60);
   f.value = () => {
-    const vals = { kcal: parseNum(kc.value), protein_g: parseNum(p.value), carbs_g: parseNum(c.value), fat_g: parseNum(g.value), kcal_min: parseNum(mn.value), kcal_max: parseNum(mx.value) };
+    const n = tot(), x = parseNum(q.value);
     if (!name.value.trim()) { toast("Pon qué es", { error: true }); name.focus(); return null; }
-    if (Object.values(vals).some(Number.isNaN)) { toast("Hay un número no válido", { error: true }); return null; }
-    return { name: name.value.trim(), unit_label: qty.value.trim() || null, ...vals, note: nota.value.trim() || null, meal: meal.value, time: time.value };
+    if (!(x > 0)) { toast("Pon cuánto", { error: true }); q.focus(); return null; }
+    const vals = { ...n, kcal_min: parseNum(mn.value), kcal_max: parseNum(mx.value) };
+    if ([kc, p, c, g, mn, mx].some((el) => el.value !== "" && Number.isNaN(parseNum(el.value)))) { toast("Hay un número no válido", { error: true }); return null; }
+    const lbl = unit === "g" ? `~${fmt(x)} g` : unit === "r" ? (x === 1 ? "1 ración" : x === 0.5 ? "media ración" : `${fmt(x, 1)} raciones`) : (x === 1 ? "1 unidad" : `${fmt(x, 1)} unidades`);
+    return { name: name.value.trim(), unit_label: lbl, ...vals, note: nota.value.trim() || null, meal: meal.value, time: time.value };
   };
   return f;
 }
@@ -1991,16 +2034,19 @@ function summaryView(s, extra) {
 
 // Cómo fue el día sin contar los pasos (de pie, tareas…): cambia el «día a día» del gasto
 function neatPicker(date, onDone) {
+  // Día a día (lo que te mueves aparte de pasos y entrenos): con reloj, lo que dice el reloj; si no, se elige. Una sola fila con un desplegable.
   const st = S.day && S.day.date === date ? S.day : null;
-  const levels = (st && st.neat_levels) || [{ key: "cama", label: "En cama o enfermo", kcal: 0 }, { key: "casa", label: "Casi todo el día sentado", kcal: 50 }, { key: "ligero", label: "Algo de movimiento: recados, cocinar", kcal: 100 }, { key: "normal", label: "Normal", kcal: 150 }, { key: "activo", label: "Activo: mucho de pie o tareas", kcal: 250 }, { key: "muy", label: "Muy activo: trabajo físico", kcal: 350 }];
-  const cur = st ? st.day.neat_kcal : null;
-  const short = { cama: "En cama / enfermo", casa: "Sentado casi todo", ligero: "Algo de movimiento", normal: "Normal", activo: "Activo", muy: "Muy activo" };
-  return h("div", { class: "neat-pk" }, h("div", { class: "sec-t", style: { marginTop: 0 } }, "¿Cómo fue el día? ", h("span", { class: "faint", style: { textTransform: "none", letterSpacing: 0, fontWeight: 400 } }, "(sin contar los pasos)"), cur == null ? h("span", { style: { color: "var(--warn, #c2410c)", textTransform: "none", letterSpacing: 0, fontWeight: 500 } }, " · obligatorio") : null),
-    // Con reloj: el recomendado (lo que marca el reloj fuera de pasos y entrenos) sale marcado como tal
-    st && st.neat_hint ? h("div", { class: "neat-hint" }, h("span", null, "Según el reloj"), h("b", null, short[st.neat_hint.nivel] || st.neat_hint.nombre),
-      h("small", { class: "faint" }, `${fmt(st.neat_hint.reloj_activas)} kcal activas − pasos y entrenos = ${fmt(st.neat_hint.resto)}`)) : null,
-    h("div", { class: "neat-row" }, levels.map((l) => h("button", { class: "neat-b" + (cur != null && Math.abs(cur - l.kcal) < 1 ? " on" : cur == null && st && st.neat_hint && st.neat_hint.nivel === l.key ? " rec" : ""), title: l.label,
-      onclick: async () => { await act(() => api("PUT", "/api/days/" + date, { neat_kcal: l.kcal })); onDone && onDone(); } }, h("b", null, short[l.key] || l.label), h("span", null, "+" + fmt(l.kcal_adj ?? l.kcal) + " kcal")))));
+  const levels = (st && st.neat_levels) || [];
+  const cur = st ? st.day.neat_kcal : null, hint = st && st.neat_hint;
+  const short = { cama: "En cama o enfermo", casa: "Sentado casi todo", ligero: "Algo de movimiento", normal: "Normal", activo: "Activo", muy: "Muy activo" };
+  const isHint = hint && (cur == null || Math.abs(cur - hint.kcal) < 1);
+  const sel = h("select", { "aria-label": "Día a día", onchange: async (e) => { if (e.target.value === "") return; await act(() => api("PUT", "/api/days/" + date, { neat_kcal: +e.target.value })); onDone && onDone(); } },
+    hint || cur != null ? null : h("option", { value: "", selected: true }, "Elige…"),
+    hint ? h("option", { value: hint.kcal, selected: isHint }, `Reloj · ${fmt(hint.kcal)} kcal`) : null,
+    levels.map((l) => { const k = l.kcal_adj ?? l.kcal; return h("option", { value: k, selected: !isHint && cur != null && (Math.abs(cur - k) < 1 || Math.abs(cur - l.kcal) < 1) }, `${short[l.key] || l.label} · ${fmt(k)} kcal`); }));
+  const info = hint ? `${fmt(hint.reloj_activas)} kcal activas del reloj − ${fmt(hint.pasos)} de pasos − ${fmt(hint.entrenos)} de entrenos` : "Lo que te mueves sin contar pasos ni entrenos (de pie, tareas…)";
+  return h("div", { class: "neat2" + (!hint && cur == null ? " req" : "") }, tip(h("span", { class: "neat2-l" }, "Día a día", h("i", { class: "q-i" }, "?")), info),
+    h("label", { class: "n-pill sel neat2-s" }, sel, icon("chev")));
 }
 async function closeSheet(date) {
   const sh = sheet("Cerrar día", h("div", { class: "muted" }, "Comprobando…"));
@@ -2019,6 +2065,8 @@ async function closeSheet(date) {
       } else if (w.code === "suplementos") {
         li.append(h("span", { class: "fix" }, (w.supplements || []).map((x) => h("button", { class: "btn sm", onclick: async () => {
           await act(() => api("POST", "/api/entries", { date, food_id: x.id, unit_key: x.portion_id ? "p:" + x.portion_id : "g", quantity: x.portion_id ? 1 : 5, meal: "otro" }), x.name + " apuntado"); draw(); } }, "Sí"))));
+      } else if (w.code === "entreno" && w.id) {
+        li.append(detActions(w.id, S.day && S.day.date === date ? S.day.workouts : [], () => { refresh(); draw(); }));
       } else if (w.code === "actividad") {
         li.append(h("span", { class: "fix" }, h("button", { class: "btn sm", onclick: async () => { await act(() => api("PUT", "/api/days/" + date, { rest_day: true })); draw(); } }, "Fue descanso"),
           h("button", { class: "btn sm", onclick: () => { activitySheet(S.day); } }, "Añadir")));
@@ -2037,7 +2085,7 @@ async function closeSheet(date) {
       chk.warnings.length ? [h("div", { class: "sec-t" }, chk.has_important ? "Falta por registrar" : "Avisos"), warns] : h("div", { class: "ok-box" }, "Todo registrado."),
       h("div", { class: "sec-t" }, "Resumen"), summaryView(chk.summary)],
       [h("button", { class: "btn", onclick: sh.close }, "Seguir editando"), h("span", { class: "grow" }),
-        chk.needs_neat ? h("button", { class: "btn primary lg", disabled: true, title: "Antes elige cómo fue el día" }, "Cerrar día")
+        (chk.needs_neat && !chk.neat_hint) || chk.warnings.some((w) => w.code === "entreno") ? h("button", { class: "btn primary lg", disabled: true, title: chk.needs_neat && !chk.neat_hint ? "Antes elige cómo fue el día" : "Antes resuelve el entreno detectado" }, "Cerrar día")
           : chk.has_important ? h("button", { class: "btn primary lg", onclick: () => doClose(true) }, "Cerrar igualmente") : h("button", { class: "btn primary lg", onclick: () => doClose(false) }, "Cerrar día")]);
   };
   draw();
@@ -2726,8 +2774,7 @@ function templateEditor(t) {
   });
   drawSum(ed.totals());
   const body = [edHead(name, tph.el), sumEl,
-    h("div", { class: "rs-serv" }, h("b", null, "Raciones"), perEl, h("span", { class: "grow" }), serv),
-    h("div", { class: "rs-serv" }, h("b", null, "Peso cocinado"), h("span", { class: "faint rs-per" }, "toda la receta hecha · opcional"), h("span", { class: "grow" }), h("label", { class: "rs-g" }, cooked, h("span", null, "g"))),
+    h("div", { class: "rs-serv" }, h("div", { class: "grow" }, h("b", null, "Peso al terminar"), h("small", { class: "faint rs-per2" }, "Opcional: toda la receta ya hecha. Sirve para apuntar en gramos lo que te sirves.")), h("label", { class: "rs-g" }, cooked, h("span", null, "g"))),
     h("div", { class: "mx-h mx-h2" }, h("b", null, "Alimentos")), ed.el,
     h("details", { class: "fe-more" }, h("summary", null, "Más"), field("Comida por defecto", meal))];
   const save = async (accept) => {
@@ -2894,7 +2941,36 @@ function viewProgress() {
     balancePanel(P.history, P),
     stepsPanel(P.history, P.steps_goal),
     suppStatsPanel(P.supplements),
-    trainPanel(P.training));
+    trainPanel(P.training),
+    sleepPanel());
+}
+// Sueño (solo con reloj): media, puntuación y hora de dormir del periodo, y las horas de cada noche frente al objetivo
+function sleepPanel() {
+  const box = h("div", { class: "card panel hidden" });
+  api("GET", "/api/sleep?dias=" + (S.progDays || 30)).then((r) => {
+    if (!r.noches.length) return;
+    const R = r.resumen, kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
+    const mx = Math.max(R.objetivo_min, ...r.noches.map((x) => x.dormido_min)) * 1.08;
+    const bars = h("div", { class: "slbars" }, h("i", { class: "slb-goal", style: { bottom: (100 * R.objetivo_min / mx) + "%" } }),
+      ...r.noches.map((x) => h("span", { title: `${dateLabel(x.fecha, { day: "numeric", month: "short" })} · ${hmDur(x.dormido_min)} · ${x.puntos}`, onclick: () => sleepSheet(x.fecha),
+        style: { height: (100 * x.dormido_min / mx) + "%" }, class: x.dormido_min >= R.objetivo_min ? "ok" : "" })));
+    box.replaceChildren(pgHead("Sueño", `objetivo ${hmDur(R.objetivo_min)}`, () => sleepMore(r)),
+      h("div", { class: "kpis k3" }, kpi("Media", hmDur(R.media_min), `${R.noches} noches`), kpi("Puntuación", String(R.puntos), slLevel(R.puntos)[1].toLowerCase()), kpi("Te acuestas", R.hora_media, `± ${R.desvio_min} min`)),
+      bars);
+    box.classList.remove("hidden");
+  }).catch(() => {});
+  return box;
+}
+function sleepMore(r) {
+  const R = r.resumen, kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
+  const last = r.noches[r.noches.length - 1];
+  pgSheet("Sueño", [
+    pgDays("cada noche con sus fases y lo de la noche", () => sleepSheet(last.fecha)),
+    h("div", { class: "kpis k3" }, kpi("Media", hmDur(R.media_min), `objetivo ${hmDur(R.objetivo_min)}`), kpi("Puntuación", String(R.puntos), "de media"), kpi("Te acuestas", R.hora_media, `± ${R.desvio_min} min`)),
+    h("div", { class: "kpis k3" }, kpi("Entre semana", R.entre_semana_min ? hmDur(R.entre_semana_min) : "—", "por noche"), kpi("Fin de semana", R.finde_min ? hmDur(R.finde_min) : "—", "por noche"),
+      kpi("Noches", String(R.noches), "con datos")),
+    h("div", { class: "hrb-st" }, "Pulso"),
+    h("div", { class: "kpis k3" }, kpi("En reposo", R.fc_reposo ? R.fc_reposo + " lpm" : "—", "media del reloj"), kpi("Dormido", R.fc_dormido ? fmt(R.fc_dormido) + " lpm" : "—", "media"), kpi("HRV", R.hrv ? fmt(R.hrv) + " ms" : "—", "media por noche"))]);
 }
 // Cabecera de las tarjetas de Evolución: el título y un «Más ›» discreto que abre la ficha con todo
 const pgHead = (title, sub, more) => h("div", { class: "pgc-h" }, h("h3", null, title, sub ? h("span", { class: "pgc-sub" }, " · " + sub) : null),
@@ -3894,28 +3970,29 @@ async function sleepSheet(date) {
     svg.append(E("rect", { x: x0, y: rh * ROW[k] + 3, width: Math.max(1.5, x1 - x0), height: rh - 6, rx: 2, class: "hy " + k })); }
   for (const [t, al] of [[n.inicio, "start"], [n.fin, "end"]]) { const tt = E("text", { x: al === "start" ? L : W, y: H - 4, class: "hrt", "text-anchor": al }); tt.textContent = t; svg.append(tt); }
   const goal = n.objetivo_min, diff = n.dormido_min - goal, lv = slLevel(n.puntos);
-  const row = (l, v, b, sub) => h("div", { class: "slr" }, h("span", null, l, sub ? h("small", null, sub) : null), h("b", { class: "num" }, v), b || h("span"));
+  const row = (l, v, b, sub, t) => h("div", { class: "slr" }, h("span", null, t ? tip(h("span", { class: "slr-l" }, l, h("i", { class: "q-i" }, "?")), t) : l, sub ? h("small", null, sub) : null), h("b", { class: "num" }, v), b || h("span"));
   const goalRow = h("button", { class: "slgoal", onclick: () => sleepGoalSheet(goal, r.recomendado, () => { sh.close(); sleepSheet(date); }) },
     h("span", null, "Objetivo"), h("b", null, hmDur(goal)), h("span", { class: "grow" }), h("small", { class: diff < -15 ? "neg" : "" }, (diff >= 0 ? "+" : "−") + hmDur(Math.abs(diff)).replace(/^0 h /, "") + (Math.abs(diff) < 60 ? " min" : "")), icon("right"));
+  const hv = n.hrv && n.hrv_base ? (n.hrv.media > n.hrv_base * 1.1 ? ["hi", "Sobre tu media"] : n.hrv.media < n.hrv_base * 0.9 ? ["low", "Bajo tu media"] : ["ok", "Tu media"]) : null;
+  const PH = { deep: "Profundo: el sueño que más descansa el cuerpo; sobre todo al principio de la noche. Normal: 13–23 %.", light: "Ligero: la transición entre fases; la mayor parte de la noche (50–60 %).",
+    rem: "REM: cuando se sueña; ayuda a la memoria. Más al final de la noche. Normal: 20–25 %.", awake: "Despierto: ratos despierto en la cama. Hasta 30 min en total es normal." };
   sh.set("Sueño", [
     h("div", { class: "slhero" }, h("div", null, h("b", { class: "num" }, hmDur(n.dormido_min)), h("span", null, `${n.inicio} → ${n.fin}`)),
-      h("div", { class: "slscore " + lv[0] }, h("b", { class: "num" }, String(n.puntos)), h("span", null, lv[1]))),
+      tip(h("div", { class: "slscore " + lv[0] }, h("b", { class: "num" }, String(n.puntos)), h("span", null, lv[1])),
+        `Puntuación (0–100)\nDuración frente a tu objetivo | ${n.partes.duracion} / 45\nRatos despierto | ${n.partes.continuidad} / 25\nHora de dormir como siempre | ${n.partes.regularidad} / 20\nProfundo + REM | ${n.partes.fases} / 10`)),
     goalRow,
     h("div", { class: "card2 slcard" }, svg,
-      h("div", { class: "slphases" }, ...[["deep", "Profundo", 13, 100], ["light", "Ligero", 0, 100], ["rem", "REM", 20, 100], ["awake", "Despierto", 0, 5]].map(([k, l, lo, hi]) =>
-        h("div", { class: "slph" }, h("i", { class: "hy " + k }), h("span", null, l), h("b", { class: "num" }, hmDur(f[k]).replace(/^0 h /, "") + (f[k] < 60 ? " min" : "")), h("small", { class: "faint num" }, pc(k) + " %"), k === "awake" || k === "light" ? h("span") : slBadge(pc(k), lo, hi))))),
+      h("div", { class: "slphases" }, ...[["deep", "Profundo", 13, 100], ["light", "Ligero", 0, 100], ["rem", "REM", 20, 100], ["awake", "Despierto", 0, 100]].map(([k, l, lo, hi]) =>
+        h("div", { class: "slph" }, h("i", { class: "hy " + k }), tip(h("span", { class: "slr-l" }, l, h("i", { class: "q-i" }, "?")), PH[k]), h("b", { class: "num" }, hmDur(f[k]).replace(/^0 h /, "") + (f[k] < 60 ? " min" : "")), h("small", { class: "faint num" }, pc(k) + " %"),
+          k === "light" ? h("span") : k === "awake" ? slBadge(f.awake, 0, 30) : slBadge(pc(k), lo, hi))))),
     h("div", { class: "hrb-st" }, "Durante la noche"),
     h("div", { class: "slrows" },
-      row("Despertares", String(n.despertares), slBadge(n.despertares, 0, 6)),
-      n.fc ? row("Pulsaciones", `${fmt(n.fc.media)} lpm`, slBadge(n.fc.media, 40, 70), `mín. ${fmt(n.fc.min)}`) : null,
-      n.hrv ? row("HRV", `${fmt(n.hrv.media)} ms`, null, "variabilidad del pulso") : null,
-      n.resp ? row("Respiración", `${fmt(n.resp.media, 1)} rpm`, slBadge(n.resp.media, 10, 20)) : null,
-      n.spo2 ? row("Oxígeno (SpO₂)", `${fmt(n.spo2.media)} %`, slBadge(n.spo2.media, 95, 100), `mín. ${fmt(n.spo2.min)} %`) : null),
-    h("details", { class: "slhelp" }, h("summary", null, "Qué significa cada cosa"),
-      h("p", null, h("b", null, "Puntuación: "), `duración frente a tu objetivo (${n.partes.duracion}/45), despertares (${n.partes.continuidad}/25), hora de dormir como siempre (${n.partes.regularidad}/20) y profundo + REM (${n.partes.fases}/10).`),
-      h("p", null, h("b", null, "Profundo: "), "el que más descansa el cuerpo; normal 13–23 %. ", h("b", null, "REM: "), "sueños y memoria; normal 20–25 %. ", h("b", null, "Ligero: "), "el resto."),
-      h("p", null, h("b", null, "HRV: "), "cuánto varía el tiempo entre latidos. Más alta que tu media: descansado; más baja: cansancio, alcohol o enfermedad. Se compara contigo, no con otros."),
-      h("p", null, "Las fases las estima el reloj: sirven para ver tendencias, no noches sueltas."))]);
+      n.fc ? row("Pulsaciones", `${fmt(n.fc.media)} lpm`, slBadge(n.fc.media, 40, 70), `mín. ${fmt(n.fc.min)}`, "Pulsaciones medias dormido. Bajan respecto al día; normal 40–70 lpm. Si un día salen más altas de lo habitual: cansancio, alcohol o enfermedad.") : null,
+      n.hrv ? row("HRV", `${fmt(n.hrv.media)} ms`, hv ? h("span", { class: "slb " + hv[0] }, hv[1]) : null, hv ? `tu media ${fmt(n.hrv_base)} ms` : `tu media sale con 3 noches`,
+        "Variabilidad del pulso: cuánto cambia el tiempo entre latidos. Cada persona tiene la suya, por eso se compara con tu media: por encima, descansado; por debajo, cansancio, estrés, alcohol o enfermedad.") : null,
+      n.resp ? row("Respiración", `${fmt(n.resp.media, 1)} rpm`, slBadge(n.resp.media, 10, 20), null, "Respiraciones por minuto dormido. Normal: 10–20.") : null,
+      n.spo2 ? row("Oxígeno (SpO₂)", `${fmt(n.spo2.media)} %`, slBadge(n.spo2.media, 95, 100), `mín. ${fmt(n.spo2.min)} %`, "Oxígeno en sangre. Normal: 95–100 %; bajadas sueltas por la noche son habituales.") : null),
+    h("div", { class: "note" }, "Las fases las estima el reloj: sirven para ver tendencias, no noches sueltas.")]);
 }
 function sleepGoalSheet(goal, rec, done) {
   let v = goal;
@@ -3927,7 +4004,7 @@ function sleepGoalSheet(goal, rec, done) {
     rec ? h("div", { class: "slrec" }, h("div", { class: "grow" }, h("b", null, `Recomendado: ${hmDur(rec.min)}`),
       h("span", null, `Lo que duermes cuando puedes alargar: media de ${rec.noches} noches de fin de semana o en las que te levantaste más tarde de lo normal.`)),
       h("button", { class: "btn sm", onclick: () => setV(rec.min) }, "Usar"))
-      : h("div", { class: "note" }, "Con unas semanas de noches, se recomienda uno según lo que duermes cuando puedes alargar."),
+      : h("div", { class: "note" }, "Con unas semanas de noches, se recomienda según lo que duermes cuando puedes alargar (fines de semana y días que te levantas más tarde)."),
     h("div", { class: "note" }, "Adultos: 7–9 h.")],
     [h("span", { class: "grow" }), h("button", { class: "btn primary", onclick: async () => { await act(() => api("PUT", "/api/sleep/goal", { min: v }), "Guardado"); sh.close(); done && done(); } }, "Guardar")]);
 }

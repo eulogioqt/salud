@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Salud · admin</title>
+<link rel="stylesheet" href="/styles.css">
+<link rel="stylesheet" href="/admin.css">
+</head>
+<body class="adm">
+<main class="adm-w">
+  <div class="adm-h"><h1>Admin</h1><span id="srv" class="faint"></span><a class="btn sm" href="/">Volver</a></div>
+  <section class="card2 adm-c">
+    <h2>Mandar aviso</h2>
+    <div class="adm-f">
+      <select id="to" class="input"><option value="todos">Todas las cuentas</option></select>
+      <input id="ti" class="input" placeholder="Título" value="Salud">
+      <input id="tx" class="input" placeholder="Texto">
+      <button id="send" class="btn primary">Mandar</button>
+    </div>
+    <div id="res" class="faint adm-res"></div>
+  </section>
+  <section id="cuentas"></section>
+</main>
+<script src="/admin.js"></script>
+</body>
+</html>

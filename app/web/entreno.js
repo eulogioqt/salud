@@ -917,7 +917,7 @@ function chg(...c) { c = c.filter(Boolean); return c.length ? h("span", { class:
 // el título (con la duración a la derecha), la descripción y una fila de pastillas: la fecha (gris), rangos, récords y gasto
 const wkDate = (w) => cap1(dateLabel(w.date, { weekday: "short", day: "numeric", month: "short" }).replace(",", "")) + (w.start_time ? " · " + w.start_time : "");
 function wkChips(w, extra) {
-  return h("div", { class: "wk-chips" }, h("span", { class: "datec" }, tx(wkDate(w))), upsChip(w),
+  return h("div", { class: "wk-chips" }, h("span", { class: "wk-date faint" }, tx(wkDate(w))), upsChip(w),
     w.prs_count ? tip(h("span", { class: "prc" }, icon("trophy"), tx(String(w.prs_count))), `${w.prs_count} récords en este entreno`) : null, kcChip(w.kcal),
     extra ? h("span", { class: "wk-x faint" }, extra) : null);
 }
@@ -1571,14 +1571,15 @@ async function workoutSheet_(id) {
   // Etiquetas con versión larga y corta: si en la cabecera no caben, se usa la corta (ver fitc)
   const two = (l, sh_) => [h("span", { class: "cl tx" }, l), h("span", { class: "cs tx" }, sh_)];
   const mkChips = (sm) => [
-    h("span", { class: "datec dt" }, ...(() => { const t = w.start_time ? " · " + w.start_time : "", s_ = wkDate(w);
-      return sm ? [tx(s_)] : two(cap1(dateLabel(w.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" }).replace(",", "")) + t, s_); })()),
+
     wUps.length ? tip(h("span", { class: "upchip lg" }, icon("up"), ...(sm ? [tx(String(wUps.length))] : two(`${wUps.length} ${wUps.length === 1 ? "rango nuevo" : "rangos nuevos"}`, String(wUps.length)))), upTip) : null,
     nPR ? tip(h("span", { class: "prc lg" }, icon("trophy"), ...(sm ? [tx(String(nPR))] : two(`${nPR} ${nPR === 1 ? "récord" : "récords"}`, String(nPR)))), prTip) : null,
     w.activity_id && w.kcal != null ? tip(kcChip(w.kcal, "del entreno", true),
       w.kcal_source === "agente" ? "Gasto del entreno (kcal netas, por encima del reposo): lo que suma al gasto del día. Lo ha estimado tu agente analizando los ejercicios, las series, las cargas y la duración."
         : `Gasto del entreno (kcal netas): lo que suma al gasto del día. Sale del tipo de entreno, la duración, tu peso y la intensidad (${w.intensity || "normal"}).`) : null,
-    bwAt(w.date) ? tip(h("span", { class: "datec" }, tx(`${fmt(bwAt(w.date), 1)} kg`)), bwExact(w.date) ? "Tu peso ese día (pesaje)" : "Tu peso ese día (interpolado entre pesajes)") : null].filter(Boolean);
+].filter(Boolean);
+  // La fecha, la hora y el peso de ese día van debajo del título (texto), no como chips: así los chips caben en una línea
+  const wkSub = [cap1(dateLabel(w.date, { weekday: "short", day: "numeric", month: "short", year: "numeric" }).replace(",", "")), w.start_time, bwAt(w.date) ? `${fmt(bwAt(w.date), 1)} kg` : null].filter(Boolean).join(" · ");
   sh.set(w.title, [
     fitc(h("div", { class: "wchips" }, mkChips())),
     h("div", { class: "wstats big tiles4" },
@@ -1594,7 +1595,7 @@ async function workoutSheet_(id) {
     const on = !!(S.pasos || {}).entreno_ultimo && !((S.pasos || {}).off || []).includes("entreno");
     return on ? sheetFoot(`Último entreno detectado: ${agoTxt(S.pasos.entreno_ultimo)}`, null, "Ir a Entreno", "#/training") : sheetFoot(null, "entreno", "Ir a Entreno", "#/training");
   })() : null,
-  { big: true, desc: w.notes || "", titleExtra: fitc(h("span", { class: "wk-hd" }, mkChips())) });
+  { big: true, sub: wkSub, desc: w.notes || "", titleExtra: fitc(h("span", { class: "wk-hd" }, mkChips())) });
 }
 
 // Pulsaciones del entreno (si el reloj las tiene): gráfica con las zonas y los ejercicios debajo, media/máx./mín., zonas y gasto
@@ -1633,10 +1634,9 @@ function wkHrBlock(w, hr) {
       h("b", { class: "num" }, `${fmt(z.min)} min`), h("span", { class: "faint num hrz-p" }, Math.round(100 * z.min / zTot) + " %")))),
     k ? h("div", { class: "hrb-st" }, "Gasto del entreno") : null,
     k ? h("div", { class: "hrkvs" },
-      kv("Por los ejercicios", k.agente, "lo que estimó el agente"),
-      kv("Por las pulsaciones", k.pulso, "fórmula de Keytel, sin el reposo"),
-      k.reloj ? kv("Lo que dice el reloj", k.reloj.netas, `${fmt(k.reloj.brutas)} con el reposo`) : null,
-      kv("Propuesta", k.propuesta, k.regla, true)) : null);
+      kv("Cuenta", k.agente, "lo estima el agente con todo esto", true),
+      kv("Con las pulsaciones", k.pulso, "fórmula de Keytel, sin el reposo"),
+      k.reloj ? kv("Según el reloj", k.reloj.netas, `${fmt(k.reloj.brutas)} brutas − ${fmt(k.reloj.brutas - k.reloj.netas)} del reposo`) : null) : null);
 }
 
 // Ajustes del ejercicio: material, peso de la máquina, polea que pesa la mitad y si es a un brazo.

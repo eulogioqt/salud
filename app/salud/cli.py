@@ -24,6 +24,10 @@ BODY_FLAGS = (("peso", "weight_kg"), ("imc", "bmi"), ("grasa", "fat_pct"), ("gra
               ("cintura-cadera", "whr"), ("fc", "heart_rate"), ("puntuacion", "body_score"))
 
 
+def fmt_n(x):
+    return ("%.1f" % x).rstrip("0").rstrip(".")
+
+
 def f(x, nd=0):
     return core._fmt(x, nd)
 
@@ -345,7 +349,7 @@ def main(argv=None):
     elif c == "check":
         r = call("GET", "/api/days/%s/close-check" % d)
         for w in r["warnings"]:
-            print("%s %s" % ("!" if w["level"] == "importante" else "·", w["text"]))
+            print("%s %s%s" % ("!" if w["level"] == "importante" else "·", w["text"], " (" + w["agente"] + ")" if w.get("agente") else ""))
         print(); print(core.summary_text(r["summary"]))
     elif c == "cerrar":
         r = call("POST", "/api/days/%s/close" % d, {"force": a.forzar})
@@ -418,6 +422,18 @@ def main(argv=None):
                   f(w["duration_min"]), w["sets_count"], f(w["volume_kg"])))
     elif c == "ver-entreno":
         print_workout(call("GET", "/api/workouts/%d" % a.id))
+        hr = call("GET", "/api/workouts/%d/hr" % a.id)
+        if hr.get("media"):
+            z = ", ".join("%s %s min" % (x["nombre"], fmt_n(x["min"])) for x in hr["zonas"] if x["min"])
+            print("\nPulsaciones (reloj, %s–%s, %d muestras cada ~%ss): media %d, máx. %d, mín. %d (FC máx. de referencia %d). Zonas: %s." % (
+                hr["inicio"], hr["fin"], hr["muestras"], hr["cada_s"], hr["media"], hr["max"], hr["min"], hr["fc_max_ref"], z))
+            k = hr.get("kcal") or {}
+            if k:
+                print("Gasto: cuenta %s kcal netas (agente). Datos para estimarlo: fórmula del pulso (Keytel) %d netas; %s" % (
+                    k.get("agente") if k.get("agente") is not None else "—", k["pulso"],
+                    "el reloj dice %d kcal BRUTAS (con el reposo) = %d netas." % (k["reloj"]["brutas"], k["reloj"]["netas"]) if k.get("reloj") else "el reloj no dio kcal de este rato."))
+        elif hr.get("muestras"):
+            print("\nPulsaciones: solo %d muestras (no cubren el entreno)." % hr["muestras"])
     elif c == "ejercicio":
         for e in call("GET", "/api/exercises/history", query={"name": a.nombre}):
             print("%s · %s · %s" % (e["date"], e["title"], " | ".join(set_txt(e["kind"], st) for st in e["sets"])))

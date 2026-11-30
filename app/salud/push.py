@@ -21,12 +21,14 @@ from .db import rows, ts
 
 # Avisos que hay, con su valor por defecto
 KINDS = {
-    "suplementos": ("Suplementos y píldora", "A su hora, si no está marcado", True),
-    "cena": ("Cena sin apuntar", "A las 22:30, si no hay nada en la cena", True),
-    "cierre": ("Día sin cerrar", "A las 11:00 del día siguiente", True),
+    "pildora": ("Píldora", "A su hora, si no está marcada", True),
+    "suplementos": ("Suplementos", "A su hora, si no están marcados", True),
     "entreno": ("Entreno sin subir", "Cuando el reloj detecta uno que no está en Hevy", True),
+    "cierre": ("Día sin cerrar", "A las 11:00 del día siguiente", True),
     "pesaje": ("Pesaje", "A las 9:00, si hace 3 días que no te pesas", False),
+    "pasos": ("Pasos", "A las 20:30, si te faltan menos de 3.000 para el objetivo", False),
 }
+_is_pill = lambda x: "píldora" in (x.get("name") or "").lower() or "pildora" in (x.get("name") or "").lower()
 
 
 def _b64(b):
@@ -120,9 +122,11 @@ def unsubscribe(conn, endpoint):
 
 
 def prefs(conn):
-    from .core import get_setting
+    """Avisos de la persona. «Píldora» solo sale si la tiene (en el ciclo o como suplemento)."""
+    from .core import get_setting, supplements
     cur = json.loads(get_setting(conn, "avisos") or "{}")
-    return {k: {"titulo": t, "cuando": w, "on": bool(cur.get(k, d))} for k, (t, w, d) in KINDS.items()}
+    pill = any(_is_pill(x) for x in supplements(conn)) or (get_setting(conn, "ciclo_metodo") == "pildora")
+    return {k: {"titulo": t, "cuando": w, "on": bool(cur.get(k, d))} for k, (t, w, d) in KINDS.items() if k != "pildora" or pill}
 
 
 def set_prefs(conn, data, source="web"):
@@ -155,18 +159,20 @@ def due(conn, now):
     """Avisos que tocan ahora: [(clave única, título, texto, url)]. Se decide en el momento con los datos de ese instante."""
     from . import core, watch
     p = {k: v["on"] for k, v in prefs(conn).items()}
+    p.setdefault("pildora", False)
     d, hm = now.date().isoformat(), now.strftime("%H:%M")
     out = []
-    if p["suplementos"]:
-        taken = core.supplements_taken(conn, d)
-        for x in core.supplements(conn, d):
-            if x.get("due") and x.get("supp_notify") and x.get("supp_time") and x["supp_time"][:5] <= hm and not taken.get(x["id"]):
-                out.append(("supp:%s:%s" % (x["id"], d), x["name"], "Toca tomarla" if "píldora" in x["name"].lower() else "Toca tomarlo", "/"))
-    if p["cena"] and hm >= "22:30":
+    taken = core.supplements_taken(conn, d)
+    for x in core.supplements(conn, d):
+        k = "pildora" if _is_pill(x) else "suplementos"
+        if p.get(k) and x.get("due") and x.get("supp_notify") and x.get("supp_time") and x["supp_time"][:5] <= hm and not taken.get(x["id"]):
+            out.append(("supp:%s:%s" % (x["id"], d), x["name"], "Toca tomarla" if k == "pildora" else "Toca tomarlo", "/"))
+    if p.get("pasos") and hm >= "20:30":
         st = core.get_day_row(conn, d)
-        n = conn.execute("SELECT COUNT(*) FROM entries WHERE date=? AND meal='cena' AND deleted_at IS NULL", (d,)).fetchone()[0]
-        if n == 0 and (not st or st.get("status") != "cerrado"):
-            out.append(("cena:" + d, "Cena sin apuntar", "No hay nada en la cena de hoy", "/"))
+        goal = int(float(core.settings(conn).get("objetivo_pasos") or 8000))
+        n = (st or {}).get("steps") or 0
+        if 0 < goal - n <= 3000:
+            out.append(("pasos:" + d, "Pasos", "Te faltan %s para los %s" % (format(goal - n, ",").replace(",", "."), format(goal, ",").replace(",", ".")), "/"))
     if p["cierre"] and hm >= "11:00":
         y = core.shift(d, -1)
         r = conn.execute("SELECT status FROM days WHERE date=?", (y,)).fetchone()

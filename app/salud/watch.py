@@ -237,12 +237,9 @@ def window_hr(conn, a, b, agent_kcal=None, sets=None):
             ra, rb = _dt(r["start"]), _dt(r["end"])
             if _mins(max(a, ra), min(b, rb)) >= 0.8 * min(dur, _mins(ra, rb)) and _mins(ra, rb) >= 0.5 * dur:
                 wr = {"brutas": round(r["value"]), "netas": round(max(0, r["value"] - rest * _mins(ra, rb))), "min": round(_mins(ra, rb))}
-        ests = [x for x in (agent_kcal, fc_net, wr["netas"] if wr else None) if x is not None]
-        ests.sort()
-        prop = ests[len(ests) // 2] if len(ests) % 2 else sum(ests[len(ests) // 2 - 1:len(ests) // 2 + 1]) / 2
+        # Cuenta la del agente (que ve todo esto al estimar); las otras dos son datos para él y para comparar
         kc = {"agente": None if agent_kcal is None else round(agent_kcal), "pulso": round(fc_net), "pulso_brutas": round(gross),
-              "reloj": wr, "reposo_min": round(rest, 2), "propuesta": round(prop),
-              "regla": "mediana de las tres" if len(ests) == 3 else "media de las dos" if len(ests) == 2 else "la única"}
+              "reloj": wr, "reposo_min": round(rest, 2)}
     out = {"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "minutos": round(dur), "muestras": len(pts),
            "cada_s": round(sorted(gaps)[len(gaps) // 2]) if gaps else None, "cobertura": round(cov, 2),
            "media": round(sum(vals) / len(vals)), "max": round(top), "min": round(low), "fc_max_ref": int(p["hrmax"]),
@@ -314,7 +311,7 @@ def sleep_night(conn, d, goal_min=None):
     asleep = tot["deep"] + tot["light"] + tot["rem"]
     wakes = sum(1 for k, s, e in segs if k == "awake" and s > a and e < b)
     from .core import get_setting
-    goal = goal_min or float(get_setting(conn, "sueno_objetivo_min") or 450)
+    goal = goal_min or float(get_setting(conn, "sueno_objetivo_min") or 480)  # 8 h por defecto (adultos: 7–9 h)
 
     def avg(kind, lo=None):
         r = conn.execute("SELECT AVG(value), MIN(value) FROM metric_samples WHERE kind=? AND start>=? AND start<=?",
@@ -333,6 +330,16 @@ def sleep_night(conn, d, goal_min=None):
     bed = a.hour * 60 + a.minute + (1440 if a.hour < 12 else 0)
     dev = abs(bed - sorted(prev)[len(prev) // 2]) if len(prev) >= 3 else 0
     p_reg = 20 * max(0.0, 1 - max(0, dev - 30) / 120)
+    # HRV: se compara contigo (media de tus noches anteriores, al menos 3)
+    hb = []
+    for i in range(1, 29):
+        x = _night_rows(conn, shift(d, -i))
+        if x:
+            a2, b2 = _dt(x[0]["start"]), max(_dt(r["end"] or r["start"]) for r in x)
+            v = conn.execute("SELECT AVG(value) FROM metric_samples WHERE kind='hrv' AND start>=? AND start<=?",
+                             (a2.strftime("%Y-%m-%dT%H:%M:%S"), b2.strftime("%Y-%m-%dT%H:%M:%S"))).fetchone()[0]
+            if v:
+                hb.append(v)
     dr = (tot["deep"] + tot["rem"]) / asleep if asleep else 0
     p_q = 10 * min(1.0, dr / 0.4)
     return {"fecha": d, "inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "dormido_min": round(asleep), "en_cama_min": round(_mins(a, b)),
@@ -340,7 +347,8 @@ def sleep_night(conn, d, goal_min=None):
             "puntos": round(p_dur + p_cont + p_reg + p_q), "partes": {"duracion": round(p_dur), "continuidad": round(p_cont), "regularidad": round(p_reg), "fases": round(p_q)},
             "desvio_hora_min": round(dev) if prev else None,
             "segmentos": [[k, s.strftime("%H:%M"), e.strftime("%H:%M")] for k, s, e in segs],
-            "fc": avg("fc"), "hrv": avg("hrv"), "resp": avg("resp"), "spo2": avg("spo2")}
+            "fc": avg("fc"), "hrv": avg("hrv"), "resp": avg("resp"), "spo2": avg("spo2"),
+            "hrv_base": round(sum(hb) / len(hb), 1) if len(hb) >= 3 else None, "hrv_noches": len(hb)}
 
 
 def _local(iso):
@@ -353,8 +361,8 @@ def sleep_goal_hint(conn):
     tarde de lo normal (sin saber si había alarma, son las que más se parecen a dormir lo que pide el cuerpo)."""
     from .core import today, shift
     t, nights = today(), []
-    for i in range(1, 91):
-        n = sleep_night(conn, shift(t, -i), goal_min=450)
+    for i in range(1, 57):  # 8 semanas
+        n = sleep_night(conn, shift(t, -i), goal_min=480)
         if n:
             nights.append((shift(t, -i), n))
     if len(nights) < 5:
@@ -362,7 +370,7 @@ def sleep_goal_hint(conn):
     wake = lambda n: int(n["fin"][:2]) * 60 + int(n["fin"][3:])
     med = sorted(wake(n) for _, n in nights)[len(nights) // 2]
     free = [n for d, n in nights if datetime.fromisoformat(d).weekday() in (5, 6) or wake(n) >= med + 60]
-    if len(free) < 3:
+    if len(free) < 4:
         return None
     m = sum(n["dormido_min"] for n in free) / len(free)
     return {"min": int(round(m / 5) * 5), "noches": len(free)}
@@ -386,7 +394,37 @@ def neat_hint(conn, d, en):
         ex += (k.get("reloj") or {}).get("netas") or k.get("agente") or 0
     if not ex:
         ex = en.get("exercise_kcal_raw") or 0
-    rest_ = max(0.0, r - (en.get("steps_kcal_raw") or 0) - ex)
+    # Nunca negativo (si el reloj marca menos de lo que ya contamos, el día a día es 0) y como mucho el nivel más alto
+    rest_ = min(600.0, max(0.0, r - (en.get("steps_kcal_raw") or 0) - ex))
     f = en.get("neat_factor") or 1
     lvl = min(NEAT_LEVELS, key=lambda x: abs(x[2] * f - rest_))
-    return {"nivel": lvl[0], "nombre": lvl[1], "kcal": round(lvl[2] * f), "reloj_activas": round(r), "resto": round(rest_)}
+    return {"nivel": lvl[0], "nombre": lvl[1], "kcal": int(round(rest_)), "reloj_activas": round(r), "pasos": round(en.get("steps_kcal_raw") or 0),
+            "entrenos": round(ex), "resto": round(rest_)}
+
+
+def sleep_range(conn, days=30):
+    """Noches de los últimos días (para la tarjeta de Evolución) y su resumen."""
+    from .core import today, shift
+    t = today()
+    out = []
+    for i in range(days - 1, -1, -1):
+        d = shift(t, -i)
+        n = sleep_night(conn, d)
+        if n:
+            out.append({"fecha": d, "dormido_min": n["dormido_min"], "puntos": n["puntos"], "inicio": n["inicio"], "fin": n["fin"],
+                        "hrv": (n["hrv"] or {}).get("media"), "fc": (n["fc"] or {}).get("media"), "fases_min": n["fases_min"]})
+    if not out:
+        return {"noches": [], "resumen": None}
+    bed = [int(x["inicio"][:2]) * 60 + int(x["inicio"][3:]) for x in out]
+    bed = [b + 1440 if b < 720 else b for b in bed]
+    mb = sum(bed) / len(bed)
+    rhr = [r[0] for r in conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND start>=?", (shift(t, -days),))]
+    avg = lambda k: (lambda v: round(sum(v) / len(v), 1) if v else None)([x[k] for x in out if x.get(k) is not None])
+    wk = [x for x in out if datetime.fromisoformat(x["fecha"]).weekday() < 5]
+    we = [x for x in out if datetime.fromisoformat(x["fecha"]).weekday() >= 5]
+    from .core import get_setting
+    return {"noches": out, "resumen": {"media_min": round(avg("dormido_min")), "puntos": round(avg("puntos")), "noches": len(out),
+            "hora_media": "%02d:%02d" % (int(mb // 60) % 24, int(mb % 60)), "desvio_min": round((sum((b - mb) ** 2 for b in bed) / len(bed)) ** 0.5),
+            "hrv": avg("hrv"), "fc_dormido": avg("fc"), "fc_reposo": round(sum(rhr) / len(rhr)) if rhr else None,
+            "entre_semana_min": round(sum(x["dormido_min"] for x in wk) / len(wk)) if wk else None, "finde_min": round(sum(x["dormido_min"] for x in we) / len(we)) if we else None,
+            "objetivo_min": round(float(get_setting(conn, "sueno_objetivo_min") or 480))}}

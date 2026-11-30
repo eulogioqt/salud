@@ -956,7 +956,7 @@ class TestRelojEntrenosYSueno(Base):
         core.ingest_health(self.conn, {"heart_rate": hr, "sleep": sl, "total_calories": [{"calories": 600, "start_time": "2026-11-29T11:00:00+01:00", "end_time": "2026-11-29T11:59:00+01:00", "metadata": {"data_origin": "reloj"}}]}, "movil")
         x = W.window_hr(self.conn, datetime(2026, 11, 29, 11, 0), datetime(2026, 11, 29, 11, 59), agent_kcal=400)
         self.assertEqual(x["muestras"], 60); self.assertEqual(x["max"], 154); self.assertEqual(x["fc_max_ref"], 197)
-        self.assertEqual(x["kcal"]["regla"], "mediana de las tres")
+        self.assertEqual(x["kcal"]["agente"], 400)
         self.assertLess(x["kcal"]["reloj"]["netas"], 600)  # las del reloj son totales: se les quita el reposo
         n = W.sleep_night(self.conn, "2026-11-29")
         self.assertEqual((n["inicio"], n["fin"], n["dormido_min"]), ("02:00", "09:00", 420))

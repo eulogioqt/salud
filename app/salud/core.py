@@ -1420,11 +1420,21 @@ def energy(conn, d, intake_kcal=None, day=None, acts=None, raw=False):
                 if ov > 0:
                     tot += b_["steps"] * min(1, ov / span)
             return tot
-        for x in wk.values():
+        # Con pasos por tramos (reloj o móvil), TODOS los pasos del rato del entreno son del entreno (correr, andar entre máquinas,
+        # trineo…): su gasto ya va en las kcal del entreno, así que salen del gasto por pasos. Sin tramos, se estiman por la distancia.
+        for w_ in conn.execute("SELECT id, activity_id, title, start_time, duration_min FROM workouts WHERE date=? AND deleted_at IS NULL "
+                               "AND activity_id IS NOT NULL AND start_time IS NOT NULL", (d,)):
+            if w_["activity_id"] not in wk:
+                wk[w_["activity_id"]] = {"workout_id": w_["id"], "activity_id": w_["activity_id"], "title": w_["title"], "start_time": w_["start_time"],
+                                         "duration_min": w_["duration_min"], "run_km": 0.0, "walk_km": 0.0, "steps": 0.0}
+        for x in list(wk.values()):
             rec = _recorded(x)
             if rec is not None:
                 x["recorded"] = int(round(rec))
-                x["steps"] = min(x["steps"], rec)
+                x["steps"] = rec
+            elif not x["steps"]:
+                del wk[x["activity_id"]]
+                continue
             x.update(steps=int(round(x["steps"])), run_km=round(x["run_km"], 2), walk_km=round(x["walk_km"], 2))
             auto[x["activity_id"]] = x["steps"]
             steps_wk.append(x)
@@ -1544,8 +1554,9 @@ def close_check(conn, d):
     from . import watch as W
     for x in W.detected(conn, d):
         if x["estado"] == "pendiente":
-            w.append({"level": "importante", "code": "entreno", "id": x["id"], "text": "Entreno detectado sin subir%s (%s–%s, %d min, %s; id %d): súbelo, asócialo a uno que ya esté o descártalo" % (
-                " «%s»" % x["titulo"] if x["titulo"] else "", x["inicio"], x["fin"], x["minutos"], x["origen"], x["id"])})
+            w.append({"level": "importante", "code": "entreno", "id": x["id"], "text": "Entreno detectado sin subir%s: %s–%s · %d min · %s" % (
+                " «%s»" % x["titulo"] if x["titulo"] else "", x["inicio"], x["fin"], x["minutos"], x["origen"]),
+                "agente": "id %d: súbelo, asócialo a uno ya subido o descártalo (gestionar_entreno_detectado)" % x["id"]})
     if st["entry_count"] == 0:
         w.append({"level": "importante", "code": "comidas", "text": "No hay comidas registradas"})
     else:
@@ -1573,6 +1584,7 @@ def close_check(conn, d):
             w.append({"level": "info", "code": "doble_conteo",
                       "text": "%s: si el contador de pasos incluye la sesión, indica sus pasos para no contarlos dos veces" % a["type"].capitalize()})
     return {"date": d, "warnings": w, "has_important": any(x["level"] == "importante" for x in w), "needs_neat": day.get("neat_kcal") is None,
+            "neat_hint": st.get("neat_hint"),
             "summary": build_summary(conn, d, st)}
 
 
@@ -1628,8 +1640,14 @@ def close_day(conn, d, force=False, source="web"):
     chk = close_check(conn, d)
     if get_day_row(conn, d)["status"] == "cerrado":
         raise ClosedDayError("El día %s ya está cerrado" % d)
+    if chk["needs_neat"] and chk.get("neat_hint"):  # con reloj: el día a día es lo que dice el reloj (si no se ha cambiado)
+        conn.execute("UPDATE days SET neat_kcal=?, updated_at=? WHERE date=?", (chk["neat_hint"]["kcal"], ts(), d))
+        chk["needs_neat"] = False
     if chk["needs_neat"]:
         raise ValidationError("Antes de cerrar hay que elegir cómo fue el día (sin contar los pasos): cama, casa, ligero, normal, activo o muy activo")
+    pend = [w for w in chk["warnings"] if w.get("code") == "entreno"]
+    if pend:  # ni forzando: un entreno detectado se sube, se asocia o se descarta antes de cerrar
+        raise ValidationError("Antes de cerrar hay que resolver el entreno detectado (súbelo, asócialo o descártalo): " + "; ".join(w["text"] for w in pend))
     if chk["has_important"] and not force:
         return {"closed": False, "needs_confirmation": True, **chk}
     with tx(conn, "close_day", source, d, payload={"force": force}):

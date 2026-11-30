@@ -107,6 +107,7 @@ def _push_loop():
 
 
 COPIAS_DIAGNOSTICO = "2026-12-06"
+ADMINS = set((os.environ.get("SALUD_ADMINS") or "eulogio").split(","))
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "Salud/1.0"
@@ -141,6 +142,67 @@ class Handler(BaseHTTPRequestHandler):
         if ip in ("127.0.0.1", "::1"):  # detrás de nginx: X-Real-IP la pone nginx ($remote_addr); X-Forwarded-For lo puede inventar el cliente
             ip = (self.headers.get("X-Real-IP") or ip).strip()
         return ip
+
+    # ---- Panel de administración (/admin): solo con la sesión de la web (nunca con tokens de agente) de una cuenta de ADMINS
+    def _admin_user(self):
+        user = auth.session_user(MULTI, self._cookie_token()) if MULTI else None
+        return user if user and user in ADMINS else None
+
+    def _admin_api(self, method, path, q, body):
+        if not self._admin_user():
+            return self._send(404, {"error": "No encontrado"})
+        import glob
+        import time as _t
+        from . import push
+        users = auth.list_users(MULTI)
+        if path == "/api/admin/estado" and method == "GET":
+            out = []
+            for u, info in users.items():
+                conn, lock = user_ctx(u)
+                udir = os.path.dirname(auth.user_db(MULTI, u))
+                env = sorted(glob.glob(os.path.join(udir, "movil_envios", "*.json")))
+                env = [x for x in env if not x.endswith(".meta.json")]
+                last = max([os.path.getmtime(x) for x in env + [os.path.join(udir, f) for f in ("ultimo_movil.json", "ultimo_ios.txt")] if os.path.exists(x)] or [0])
+                with lock:
+                    kinds = {r[0]: r[1] for r in conn.execute("SELECT kind, COUNT(*) FROM metric_samples WHERE received_at >= ? GROUP BY kind",
+                                                             (_t.strftime("%Y-%m-%dT%H:%M:%S", _t.localtime(_t.time() - 86400)),))} if conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name='metric_samples'").fetchone() else {}
+                    subs = conn.execute("SELECT ua, created_at FROM push_subs").fetchall() if conn.execute("SELECT 1 FROM sqlite_master WHERE name='push_subs'").fetchone() else []
+                    logs = conn.execute("SELECT key, ts FROM push_log ORDER BY ts DESC LIMIT 5").fetchall() if subs is not None and conn.execute("SELECT 1 FROM sqlite_master WHERE name='push_log'").fetchone() else []
+                    closed = conn.execute("SELECT MAX(date) FROM days WHERE status='cerrado'").fetchone()[0]
+                    plat = core.get_setting(conn, "movil_plataforma")
+                out.append({"usuario": u, "nombre": info.get("name") or u, "plataforma": plat, "ultimo_envio": _t.strftime("%Y-%m-%d %H:%M", _t.localtime(last)) if last else None,
+                            "copias": len(env), "metricas_24h": kinds, "dispositivos": [{"ua": (x[0] or "")[:80], "desde": x[1]} for x in subs],
+                            "avisos": [{"clave": x[0], "ts": x[1]} for x in logs], "ultimo_cerrado": closed,
+                            "bd_kb": round(os.path.getsize(auth.user_db(MULTI, u)) / 1024)})
+            return self._send(200, {"cuentas": out, "servidor": _t.strftime("%Y-%m-%d %H:%M")})
+        if path == "/api/admin/push" and method == "POST":
+            dest = [u for u in users if body.get("usuario") in (u, "todos")]
+            if not dest or not (body.get("texto") or "").strip():
+                return self._send(400, {"error": "Falta a quién o el texto"})
+            res = {}
+            for u in dest:
+                conn, lock = user_ctx(u)
+                with lock:
+                    res[u] = push.notify(MULTI, conn, (body.get("titulo") or "Salud")[:60], body["texto"][:200], "/")
+            return self._send(200, {"enviados": res})
+        if path == "/api/admin/envios" and method == "GET" and q.get("usuario") in users:
+            udir = os.path.dirname(auth.user_db(MULTI, q["usuario"]))
+            fs = [x for x in sorted(glob.glob(os.path.join(udir, "movil_envios", "*.json"))) if not x.endswith(".meta.json")][-30:]
+            out = []
+            for f in reversed(fs):
+                try:
+                    with open(f, encoding="utf-8") as fh:
+                        b = json.load(fh)
+                except Exception:
+                    continue
+                cnt = {k: len(v) for k, v in b.items() if isinstance(v, list) and v} if isinstance(b, dict) else {}
+                for bt in (b.get("batches") or []) if isinstance(b, dict) else []:
+                    cnt[(bt.get("hkTypeId") or "?").replace("HKQuantityTypeIdentifier", "").replace("HKCategoryTypeIdentifier", "")] = len(bt.get("samples") or [])
+                cnt.pop("batches", None)
+                out.append({"cuando": os.path.basename(f)[:15], "tipos": cnt})
+            return self._send(200, {"envios": out})
+        return self._send(404, {"error": "No encontrado"})
 
     def _ctx(self):
         """(conn, lock, usuario) de la petición, o None si hace falta iniciar sesión."""
@@ -322,6 +384,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "JSON no válido"})
         if MULTI and u.path in ("/api/login", "/api/logout") and method == "POST":
             return self._auth_api(u.path, body)
+        if MULTI and u.path.startswith("/api/admin/"):
+            return self._admin_api(method, u.path, q, body)
         if MULTI and u.path == "/api/cuentas" and method == "GET":
             return self._send(200, [{"usuario": k, "nombre": v.get("name") or k} for k, v in auth.list_users(MULTI).items()])
         if MULTI and u.path == "/api/me":
@@ -334,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
             user = auth.session_user(MULTI, self._cookie_token())
             if not user:
                 return self._send(401, {"error": "Inicia sesión", "login": True})
-            if method == "POST" and body.get("off") in ("pasos", "bascula", "entreno"):  # desconectar/conectar un tipo
+            if method == "POST" and body.get("off") in ("pasos", "bascula", "entreno", "reloj"):  # desconectar/conectar un tipo
                 conn, lock = user_ctx(user)
                 with lock:
                     off = {x for x in (core.get_setting(conn, "movil_off") or "").split(",") if x}
@@ -354,6 +418,8 @@ class Handler(BaseHTTPRequestHandler):
                 bas = conn.execute("SELECT MAX(date||' '||COALESCE(time,'')) FROM body_metrics WHERE source='movil'").fetchone()[0]  # también los borrados: llegaron
                 stp = conn.execute("SELECT MAX(received_at) FROM step_buckets").fetchone()[0]
                 ent = conn.execute("SELECT substr(MAX(start),1,16) FROM hc_sessions").fetchone()[0]
+                rel = conn.execute("SELECT substr(MAX(start),1,16) FROM metric_samples WHERE kind IN ('fc','sueno','spo2','hrv')").fetchone()[0] if conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='metric_samples'").fetchone() else None
                 off = [x for x in (core.get_setting(conn, "movil_off") or "").split(",") if x]
                 from . import hevy as _H
                 plat = core.get_setting(conn, "movil_plataforma")
@@ -366,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
                 ios_last = None
             return self._send(200, {"configurado": bool(t), "hevy_agente": hag, "hevy_agentes": hby, "plataforma": plat, "ios_ultimo": ios_last, "conectado": bool(t and t.get("used")), "ultimo": t and t.get("used"),
                                     "clave_creada": t and t.get("created"), "off": off,
-                                    "bascula": bas, "pasos_ultimo": stp, "entreno_ultimo": ent and ent.replace("T", " "),
+                                    "bascula": bas, "pasos_ultimo": stp, "entreno_ultimo": ent and ent.replace("T", " "), "reloj_ultimo": rel and rel.replace("T", " "),
                                     "url": self._base() + "/api/hooks/salud"})
         if MULTI and u.path.startswith("/api/token"):
             # Tokens de agentes (Claude, Codex…): solo con la sesión de la web, nunca con otro token.
@@ -780,6 +846,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/login":
             path = "/login.html"
+        if path in ("/admin", "/admin.html", "/admin.js") and MULTI:
+            if not self._admin_user():
+                return self._send(404, {"error": "No encontrado"})
+            if path == "/admin":
+                path = "/admin.html"
         if path.startswith("/fotos/"):
             pdir = photo_dir(ctx[0])
             fp = os.path.normpath(os.path.join(pdir, path[len("/fotos/"):]))
