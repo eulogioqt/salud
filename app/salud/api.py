@@ -617,6 +617,12 @@ def _sleep_range(c, q, b, s):
     return W.sleep_range(c, int(q.get("dias") or 30))
 
 
+@route("GET", r"/api/fc")
+def _fc_range(c, q, b, s):
+    from . import watch as W
+    return W.fc_range(c, int(q.get("dias") or 30))
+
+
 @route("PUT", r"/api/sleep/goal")
 def _sleep_goal(c, q, b, s):
     m = core._num(b.get("min"), "objetivo de sueño", 240, 720)

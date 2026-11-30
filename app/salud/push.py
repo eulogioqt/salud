@@ -24,7 +24,7 @@ KINDS = {
     "pildora": ("Píldora", "A su hora, si no está marcada", True),
     "suplementos": ("Suplementos", "A su hora, si no están marcados", True),
     "entreno": ("Entreno sin subir", "Cuando el reloj detecta uno que no está en Hevy", True),
-    "cierre": ("Día sin cerrar", "A las 11:00 del día siguiente", True),
+    "cierre": ("Días sin cerrar", "A las 11:00, uno al día mientras quede alguno", True),
     "pesaje": ("Pesaje", "A las 9:00, si hace 3 días que no te pesas", False),
     "pasos": ("Pasos", "A las 20:30, si te faltan menos de 3.000 para el objetivo", False),
 }
@@ -173,11 +173,12 @@ def due(conn, now):
         n = (st or {}).get("steps") or 0
         if 0 < goal - n <= 3000:
             out.append(("pasos:" + d, "Pasos", "Te faltan %s para los %s" % (format(goal - n, ",").replace(",", "."), format(goal, ",").replace(",", ".")), "/"))
-    if p["cierre"] and hm >= "11:00":
-        y = core.shift(d, -1)
-        r = conn.execute("SELECT status FROM days WHERE date=?", (y,)).fetchone()
-        if r and r["status"] != "cerrado" and conn.execute("SELECT 1 FROM entries WHERE date=? AND deleted_at IS NULL", (y,)).fetchone():
-            out.append(("cierre:" + y, "Día sin cerrar", "Ayer está sin cerrar", "/#/dia/" + y))
+    if p["cierre"] and hm >= "11:00":  # una vez al día mientras queden días sin cerrar (de la última semana, con algo apuntado)
+        op = [r[0] for r in conn.execute("SELECT DISTINCT d.date FROM days d JOIN entries e ON e.date=d.date AND e.deleted_at IS NULL "
+                                         "WHERE d.status<>'cerrado' AND d.date<? AND d.date>=? ORDER BY d.date", (d, core.shift(d, -7)))]
+        if op:
+            out.append(("cierre:" + d, "Días sin cerrar" if len(op) > 1 else "Día sin cerrar",
+                        "%d días sin cerrar" % len(op) if len(op) > 1 else ("Ayer está sin cerrar" if op[0] == core.shift(d, -1) else "Hay un día sin cerrar"), "/#/dia/" + op[0]))
     if p["entreno"]:
         for g in watch.pending(conn, 2):
             out.append(("entreno:%s" % g["id"], "Entreno sin subir", "%s · %s–%s · %d min" % (g["titulo"] or g["tipo"].capitalize(), g["inicio"], g["fin"], g["minutos"]), "/#/dia/" + g["fecha"]))

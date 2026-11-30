@@ -519,7 +519,9 @@ def summary(conn, a, b):
     return {"sessions": len(ws), "per_week": round(len(ws) * 7 / n_days, 1),
             "minutes": round(sum(w.get("duration_min") or 0 for w in ws)),
             "volume": round(sum(w.get("volume_kg") or 0 for w in ws)),
-            "prs": sum(w.get("prs_count") or 0 for w in ws)}
+            "prs": sum(w.get("prs_count") or 0 for w in ws),
+            # entrenos de cada semana (de la más reciente hacia atrás), para la minigráfica de Evolución
+            "by_week": [{"n": sum(1 for w in ws if 0 <= (date.fromisoformat(b) - date.fromisoformat(w["date"])).days - 7 * i < 7)} for i in range(max(1, n_days // 7))]}
 
 
 def day_workouts(conn, d):

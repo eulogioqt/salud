@@ -174,8 +174,16 @@ class Handler(BaseHTTPRequestHandler):
                 out.append({"usuario": u, "nombre": info.get("name") or u, "plataforma": plat, "ultimo_envio": _t.strftime("%Y-%m-%d %H:%M", _t.localtime(last)) if last else None,
                             "copias": len(env), "metricas_24h": kinds, "dispositivos": [{"ua": (x[0] or "")[:80], "desde": x[1]} for x in subs],
                             "avisos": [{"clave": x[0], "ts": x[1]} for x in logs], "ultimo_cerrado": closed,
-                            "bd_kb": round(os.path.getsize(auth.user_db(MULTI, u)) / 1024)})
-            return self._send(200, {"cuentas": out, "servidor": _t.strftime("%Y-%m-%d %H:%M")})
+                            "bd_kb": round(os.path.getsize(auth.user_db(MULTI, u)) / 1024),
+                            "copia_seguridad": (lambda b: _t.strftime("%Y-%m-%d %H:%M", _t.localtime(max(os.path.getmtime(x) for x in b))) if b else None)(
+                                glob.glob(os.path.join(udir, "backups", "*")))})
+            try:  # versión desplegada (commit de git)
+                import subprocess
+                ver = subprocess.run(["git", "-C", os.path.dirname(os.path.realpath(APP_DIR)), "log", "-1", "--format=%h · %cd", "--date=format:%d/%m %H:%M"],
+                                     capture_output=True, text=True, timeout=5).stdout.strip()[:120]
+            except Exception:
+                ver = None
+            return self._send(200, {"cuentas": out, "servidor": _t.strftime("%Y-%m-%d %H:%M"), "version": ver})
         if path == "/api/admin/push" and method == "POST":
             dest = [u for u in users if body.get("usuario") in (u, "todos")]
             if not dest or not (body.get("texto") or "").strip():
@@ -393,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
             if not ctx:
                 return self._send(401, {"error": "Sin sesión"})
             info = auth.list_users(MULTI).get(ctx[2], {})
-            return self._send(200, {"usuario": ctx[2], "nombre": info.get("name"), "agente": self._agent_info(ctx[2])})
+            return self._send(200, {"usuario": ctx[2], "nombre": info.get("name"), "agente": self._agent_info(ctx[2]), "admin": ctx[2] in ADMINS})
         if MULTI and u.path in ("/api/movil", "/api/pasos"):  # lo que manda el móvil (Health Connect / Salud): pasos, báscula y entrenos
             user = auth.session_user(MULTI, self._cookie_token())
             if not user:

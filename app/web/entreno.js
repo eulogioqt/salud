@@ -1575,7 +1575,7 @@ async function workoutSheet_(id) {
     wUps.length ? tip(h("span", { class: "upchip lg" }, icon("up"), ...(sm ? [tx(String(wUps.length))] : two(`${wUps.length} ${wUps.length === 1 ? "rango nuevo" : "rangos nuevos"}`, String(wUps.length)))), upTip) : null,
     nPR ? tip(h("span", { class: "prc lg" }, icon("trophy"), ...(sm ? [tx(String(nPR))] : two(`${nPR} ${nPR === 1 ? "récord" : "récords"}`, String(nPR)))), prTip) : null,
     w.activity_id && w.kcal != null ? tip(kcChip(w.kcal, "del entreno", true),
-      w.kcal_source === "agente" ? "Gasto del entreno (kcal netas, por encima del reposo): lo que suma al gasto del día. Lo ha estimado tu agente analizando los ejercicios, las series, las cargas y la duración."
+      w.kcal_source === "agente" ? "Gasto del entreno (kcal netas, sin el metabolismo en reposo): lo que suma al gasto del día. Lo estima tu agente con los ejercicios, las series, las cargas, la duración y, si hay reloj, las pulsaciones y lo que marca el reloj."
         : `Gasto del entreno (kcal netas): lo que suma al gasto del día. Sale del tipo de entreno, la duración, tu peso y la intensidad (${w.intensity || "normal"}).`) : null,
 ].filter(Boolean);
   // La fecha, la hora y el peso de ese día van debajo del título (texto), no como chips: así los chips caben en una línea
@@ -1610,7 +1610,8 @@ function wkHrBlock(w, hr) {
   for (const z of hr.zonas) if (z.hasta > lo) svg.append(E("rect", { x: P.l, width: W - P.l - P.r, y: y(Math.min(hi, z.hasta + 1)), height: Math.max(0, y(Math.max(lo, z.desde)) - y(Math.min(hi, z.hasta + 1))), fill: ZCOL[z.zona], "fill-opacity": 0.1 }));
   for (const z of hr.zonas) if (z.desde > lo && z.desde < hi) { svg.append(E("line", { x1: P.l, x2: W - P.r, y1: y(z.desde), y2: y(z.desde), class: "hrg" })); const tt = E("text", { x: P.l - 4, y: y(z.desde) + 3.5, class: "hrt", "text-anchor": "end" }); tt.textContent = z.desde; svg.append(tt); }
   svg.append(E("path", { d: pts.map((p, i) => (i ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[1]).toFixed(1)).join(" "), class: "hrl" }));
-  const pk = (hr.picos || []).map((t) => (+t.slice(0, 2)) * 60 + (+t.slice(3, 5)));
+  // Picos (cada esfuerzo): solo con pulsaciones continuas (más de una por minuto); con una por minuto no son fiables
+  const pk = hr.cada_s && hr.cada_s < 30 ? (hr.picos || []).map((t) => (+t.slice(0, 2)) * 60 + (+t.slice(3, 5))) : [];
   for (const m of pk) { const v = (pts.find((p) => Math.abs(p[0] - m) < 0.6) || [0, 0])[1]; if (v) svg.append(E("circle", { cx: x(m), cy: y(v) - 5, r: 2.6, class: "hrpk" })); }
   // ejercicios en orden, repartidos por su número de series de trabajo (Hevy no da la hora de cada serie)
   const exs = w.exercises.map((e) => [e.name, e.sets.filter((s_) => s_.type !== "calentamiento").length]).filter((e) => e[1]);
@@ -1626,17 +1627,13 @@ function wkHrBlock(w, hr) {
     h("div", { class: "hr3" }, ...[["Media", hr.media], ["Máx.", hr.max], ["Mín.", hr.min]].map(([l, v]) => h("div", null, h("span", null, l), h("b", { class: "num" }, String(v), h("small", null, " lpm"))))),
     svg,
     h("div", { class: "hrleg" }, ...exs.map(([n], i) => h("span", null, h("i", { style: { background: PAL[i % PAL.length] } }), dispName(n))),
-      pk.length ? h("span", { class: "faint" }, h("i", { class: "pkd" }), `${pk.length} picos` + (hr.series_trabajo ? ` · ${hr.series_trabajo} series` : "")) : null),
+      pk.length ? h("span", { class: "faint" }, h("i", { class: "pkd" }), `${pk.length} esfuerzos` + (hr.series_trabajo ? ` · ${hr.series_trabajo} series` : "")) : null),
     h("div", { class: "hrb-st" }, "Zonas"),
     h("div", { class: "hrz" }, ...hr.zonas.slice().reverse().map((z) => h("div", { class: "hrz-r" },
       h("span", { class: "hrz-n" }, h("i", { style: { background: ZCOL[z.zona] } }), z.nombre), h("span", { class: "hrz-l faint num" }, `${z.desde}–${z.hasta}`),
       h("span", { class: "hrz-b" }, h("i", { style: { width: (100 * z.min / zMax) + "%", background: ZCOL[z.zona] } })),
       h("b", { class: "num" }, `${fmt(z.min)} min`), h("span", { class: "faint num hrz-p" }, Math.round(100 * z.min / zTot) + " %")))),
-    k ? h("div", { class: "hrb-st" }, "Gasto del entreno") : null,
-    k ? h("div", { class: "hrkvs" },
-      kv("Cuenta", k.agente, "lo estima el agente con todo esto", true),
-      kv("Con las pulsaciones", k.pulso, "fórmula de Keytel, sin el reposo"),
-      k.reloj ? kv("Según el reloj", k.reloj.netas, `${fmt(k.reloj.brutas)} brutas − ${fmt(k.reloj.brutas - k.reloj.netas)} del reposo`) : null) : null);
+  );
 }
 
 // Ajustes del ejercicio: material, peso de la máquina, polea que pesa la mitad y si es a un brazo.

@@ -8,7 +8,7 @@ async function api(m, p, b) {
 const kv = (l, v) => { const r = el("div", "adm-kv"); r.append(el("span", null, l), el("b", null, v == null || v === "" ? "—" : String(v))); return r; };
 async function load() {
   const d = await api("GET", "/api/admin/estado");
-  $("srv").textContent = "Servidor " + d.servidor;
+  $("srv").textContent = "Servidor " + d.servidor + (d.version ? " · " + d.version : "");
   const sel = $("to"); sel.length = 1;
   const box = $("cuentas"); box.replaceChildren();
   for (const c of d.cuentas) {
@@ -19,7 +19,7 @@ async function load() {
     card.append(h, kv("Móvil", (c.plataforma === "ios" ? "iPhone" : c.plataforma === "android" ? "Android" : "—") + (c.ultimo_envio ? " · último envío " + c.ultimo_envio : "")),
       kv("Datos del reloj (24 h)", m || "nada"), kv("Copias de envíos", c.copias), kv("Avisos activados en", c.dispositivos.length ? c.dispositivos.map((x) => x.ua.replace(/\(([^)]*)\).*/, "$1")).join(" | ") : "ningún dispositivo"),
       kv("Últimos avisos", c.avisos.length ? c.avisos.map((x) => `${x.clave} (${x.ts.slice(5, 16).replace("T", " ")})`).join(" · ") : "—"),
-      kv("Último día cerrado", c.ultimo_cerrado), kv("Base de datos", c.bd_kb + " KB"));
+      kv("Último día cerrado", c.ultimo_cerrado), kv("Base de datos", c.bd_kb + " KB"), kv("Última copia de seguridad", c.copia_seguridad));
     const acts = el("div", "adm-a");
     const test = el("button", "btn sm", "Aviso de prueba"); test.onclick = () => send(c.usuario, "Salud", "Aviso de prueba desde el panel");
     const env = el("button", "btn sm", "Últimos envíos del móvil"); const envBox = el("div", "adm-env");

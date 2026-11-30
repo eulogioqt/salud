@@ -43,12 +43,17 @@ def _groups(conn, d):
             continue
         r["a"], r["b"] = _dt(r["start"]), _dt(r["end"] or r["start"])
         ses.append(r)
+    # Dos sesiones son el mismo entreno si se solapan al menos la mitad de la más corta (el reloj y Hevy grabando a la vez).
+    # Dos entrenos seguidos (correr y luego fuerza) no se juntan aunque uno empiece justo al acabar el otro.
+    def ov(x, y):
+        o = _mins(max(x["a"], y["a"]), min(x["b"], y["b"]))
+        return o >= 0.5 * max(1.0, min(_mins(x["a"], x["b"]), _mins(y["a"], y["b"])))
     groups = []
     for r in ses:
-        g = groups[-1] if groups else None
-        if g and r["a"] <= g["b"] + timedelta(minutes=10):
+        g = next((g for g in groups if any(ov(r, i) for i in g["items"])), None)
+        if g:
             g["items"].append(r)
-            g["b"] = max(g["b"], r["b"])
+            g["a"], g["b"] = min(g["a"], r["a"]), max(g["b"], r["b"])
         else:
             groups.append({"a": r["a"], "b": r["b"], "items": [r]})
     return groups
@@ -78,13 +83,17 @@ def detected(conn, d):
             estado = "importada"
         else:
             estado, how = "pendiente", None
-            for w in wos:  # un entreno con hora que se solape (Hevy y el reloj no empiezan a la vez): ese
+            best = None  # el entreno subido que más se solape (Hevy manda); con 30 min de margen si no se solapa ninguno
+            for w in wos:
                 if w["start_time"]:
                     ws = datetime.fromisoformat("%sT%s:00" % (d, w["start_time"][:5]))
                     we = ws + timedelta(minutes=w["duration_min"] or 60)
-                    if ws <= g["b"] + timedelta(minutes=30) and we >= g["a"] - timedelta(minutes=30):
-                        estado, wid, how = "asociada", w["id"], "auto"
-                        break
+                    o = _mins(max(ws, g["a"]), min(we, g["b"]))
+                    near = ws <= g["b"] + timedelta(minutes=30) and we >= g["a"] - timedelta(minutes=30)
+                    if (o > 0 or near) and (best is None or o > best[0]):
+                        best = (o, w)
+            if best:
+                estado, wid, how = "asociada", best[1]["id"], "auto"
             if estado == "pendiente" and spare:  # entreno sin hora o actividad a mano: cubre uno cada uno
                 k, i = spare.pop(0)
                 estado, how = ("asociada", "auto") if k == "w" else ("importada", "auto")
@@ -258,10 +267,11 @@ def workout_hr(conn, wid):
         return None
     a = datetime.fromisoformat("%sT%s:00" % (w["date"], w["start_time"][:5]))
     b = a + timedelta(minutes=w["duration_min"] or 60)
-    for g in detected(conn, w["date"]):
+    for g in detected(conn, w["date"]):  # Hevy manda: solo se ajusta a la sesión del reloj si es de este entreno (no si abarca dos)
         if g["workout_id"] == wid:
-            a = min(a, datetime.fromisoformat("%sT%s:00" % (w["date"], g["inicio"])))
-            b = max(b, datetime.fromisoformat("%sT%s:00" % (w["date"], g["fin"])))
+            ga, gb = datetime.fromisoformat("%sT%s:00" % (w["date"], g["inicio"])), datetime.fromisoformat("%sT%s:00" % (w["date"], g["fin"]))
+            if _mins(max(a, ga), min(b, gb)) >= 0.7 * _mins(ga, gb):
+                a, b = min(a, ga), max(b, gb)
     ag = None
     if w["activity_id"]:
         r = conn.execute("SELECT kcal_net FROM activities WHERE id=? AND deleted_at IS NULL", (w["activity_id"],)).fetchone()
@@ -428,3 +438,18 @@ def sleep_range(conn, days=30):
             "hrv": avg("hrv"), "fc_dormido": avg("fc"), "fc_reposo": round(sum(rhr) / len(rhr)) if rhr else None,
             "entre_semana_min": round(sum(x["dormido_min"] for x in wk) / len(wk)) if wk else None, "finde_min": round(sum(x["dormido_min"] for x in we) / len(we)) if we else None,
             "objetivo_min": round(float(get_setting(conn, "sueno_objetivo_min") or 480))}}
+
+
+def fc_range(conn, days=30):
+    """Pulso de cada día (para Evolución): en reposo (el del reloj), media y máximo del día."""
+    from .core import today, shift
+    t = today()
+    out = []
+    for i in range(days - 1, -1, -1):
+        d = shift(t, -i)
+        r = conn.execute("SELECT AVG(value), MAX(value), COUNT(*) FROM metric_samples WHERE kind='fc' AND substr(start,1,10)=?", (d,)).fetchone()
+        rest = conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND substr(start,1,10)=? ORDER BY start DESC LIMIT 1", (d,)).fetchone()
+        if r[2] or rest:
+            out.append({"fecha": d, "reposo": round(rest[0]) if rest else None, "media": round(r[0]) if r[0] else None, "max": round(r[1]) if r[1] else None})
+    rv = [x["reposo"] for x in out if x["reposo"]]
+    return {"dias": out, "reposo_media": round(sum(rv) / len(rv)) if rv else None, "reposo_ultimo": rv[-1] if rv else None}

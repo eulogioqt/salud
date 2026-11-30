@@ -3180,3 +3180,35 @@ button.n-pill { border: 0; }
 /* Casillas de Evolución: el texto pequeño de debajo puede ocupar dos líneas en vez de cortarse */
 .kpi .s { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.25; }
 @media (max-width: 640px) { .kpis.k3 .kpi .s { white-space: normal; overflow: visible; text-overflow: clip; } }
+.sheet-sub + .sheet-desc { margin-top: 6px; }
+
+/* «A ojo» junto a la cantidad (icono): así comida, hora y «Ahora» caben en una línea */
+.n-amt .n-tg { flex: none; width: 54px; height: auto; align-self: stretch; flex-direction: column; justify-content: center; gap: 2px; padding: 0; border-radius: 16px; }
+.n-amt .n-tg small { font-size: 10.5px; font-weight: 600; } .n-amt .n-tg i svg { width: 18px; height: 18px; }
+/* Estimado y a ojo, del mismo color */
+.n-b.eye { color: #a46f0c; background: #f8ecd2; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .n-b.eye { background: #3a2e17; color: #e6b558; } }
+
+.tipd { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; cursor: help; }
+
+.tile.kt { position: relative; } .tile-kind { position: absolute; top: 8px; left: 8px; padding: 2px 8px; border-radius: 99px; font-size: 11px; font-weight: 650; background: rgba(255,255,255,.92); color: #333; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .tile-kind { background: rgba(30,30,30,.9); color: #eee; } }
+
+/* Evolución: tarjetas pequeñas (icono, valor, un dato y su minigráfica) */
+.evg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (min-width: 900px) { .evg { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.evc { display: flex; flex-direction: column; text-align: left; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); font: inherit; color: inherit; cursor: pointer; min-width: 0; }
+.evc-h { display: flex; align-items: center; gap: 8px; font-size: 13.5px; } .evc-h b { flex: 1; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .evc-h svg { width: 14px; height: 14px; color: var(--muted); }
+.evc-ic { width: 26px; height: 26px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: 14px; flex: none; }
+.evc-v { font-size: 24px; font-weight: 780; letter-spacing: -.02em; margin-top: 10px; } .evc-v small { font-size: 12.5px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.evc-s { font-size: 12px; color: var(--muted); margin-top: 2px; min-height: 16px; } .evc-s .mchips { margin-top: 0; }
+.evc-ch { width: 100%; height: 34px; margin-top: auto; padding-top: 8px; display: block; }
+.evc-bars { display: flex; align-items: flex-end; gap: 3px; height: 34px; margin-top: auto; padding-top: 8px; } .evc-bars i { flex: 1; max-width: 10px; border-radius: 2px; }
+
+.slst { position: relative; display: flex; align-items: flex-end; gap: 4px; height: 150px; margin-top: 10px; }
+.slst-c { flex: 1; max-width: 26px; display: flex; flex-direction: column-reverse; gap: 1px; height: 100%; justify-content: flex-start; border: 0; padding: 0; background: none; cursor: pointer; }
+.slst-c i { display: block; width: 100%; border-radius: 2px; } .slst-x { display: flex; justify-content: space-between; font-size: 11.5px; margin-top: 4px; }
+.slst-l { margin-top: 8px; } .slst-l i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; } .slb-gl { border-top: 1.5px dashed var(--muted); height: 0 !important; width: 12px !important; border-radius: 0 !important; vertical-align: 3px; }
+.card.bare { border: 0; padding: 0; background: none; box-shadow: none; } .card.bare .pgc-h { display: none; }
+
+@media (max-width: 640px) { .det-badge .det-bt { display: inline; font-size: 12px; } .det-badge { gap: 4px; } }

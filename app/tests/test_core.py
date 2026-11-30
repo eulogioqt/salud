@@ -961,3 +961,16 @@ class TestRelojEntrenosYSueno(Base):
         n = W.sleep_night(self.conn, "2026-11-29")
         self.assertEqual((n["inicio"], n["fin"], n["dormido_min"]), ("02:00", "09:00", 420))
         self.assertEqual(n["fases_min"]["deep"], 60)
+
+    def test_dos_entrenos_seguidos(self):
+        from salud import watch as W
+        d = "2026-11-18"
+        core._ensure_day(self.conn, d)
+        s = lambda a, b, o, i: {"type": "56", "start_time": d + "T%s:00+01:00" % a, "end_time": d + "T%s:00+01:00" % b, "metadata": {"data_origin": o, "id": i}}
+        core.ingest_health(self.conn, {"exercise": [s("10:00", "10:30", "com.hevy", "h1"), s("10:00", "10:29", "reloj", "r1"),
+                                                     s("10:31", "11:30", "com.hevy", "h2"), s("10:32", "11:29", "reloj", "r2")]}, "movil")
+        g = W.detected(self.conn, d)
+        self.assertEqual(len(g), 2)  # correr y fuerza seguidos: dos entrenos, no uno
+        w1 = self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "10:00", 30, "Correr")).lastrowid
+        w2 = self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "10:31", 59, "Fuerza")).lastrowid
+        self.assertEqual([x["workout_id"] for x in W.detected(self.conn, d)], [w1, w2])
