@@ -1106,7 +1106,7 @@ def add_estimate(conn, data, source="web"):
     if kmin is not None and kmax is not None and kmin > kmax:
         raise ValidationError("Rango de kcal invertido")
     nu = N.nutr(kcal, p, c, f)
-    # Apunte rápido: valores exactos (etiqueta, web del fabricante) o estimados (comida fuera, sin marca); los exactos no llevan rango
+    # «A mano»: valores exactos (etiqueta, web del fabricante) o estimados (comida fuera, sin marca); los exactos no llevan rango
     qual = "etiqueta" if data.get("exacto") or data.get("quality") == "etiqueta" else "estimacion"
     if qual == "etiqueta":
         kmin = kmax = None

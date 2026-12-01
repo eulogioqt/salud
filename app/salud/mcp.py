@@ -234,7 +234,7 @@ TOOLS = [
     ("estimar_comida", "Estimación de UN plato o UNA bebida (no de la comida entera: llámala una vez por cada cosa) con kcal y macros (del total de esa cantidad) y rango (min–max kcal). "
      "Como lo apuntaría una persona: `descripcion` = qué es, corto y genérico como en una carta («Ensaladilla rusa», «Cubata de whisky», «Montadito de lomo»), sin cantidades ni marcas de dentro ni sitio; "
      "`cantidad` = cuánto, en palabras («media ración», «2 cubalitros», «1 unidad», «~150 g»); `nota` = solo lo que no dicen el nombre ni la cantidad (ingredientes, sitio), y casi siempre vacía. "
-     "Es el APUNTE RÁPIDO (sin producto guardado): comida fuera, algo sin marca, o algo suelto que no merece producto. Si los valores son REALES "
+     "Es lo que en la web se llama «A mano» (sin producto guardado): comida fuera, algo sin marca, o algo suelto que no merece producto. Si los valores son REALES "
      "(etiqueta, web del fabricante: un Raffaello, una chocolatina concreta que buscaste) pon `exacto`=true y `fuente` («Web de Ferrero»), sin rango: no sale como estimado. Si la persona lo come a menudo, mejor créalo como producto.",
      _o({"descripcion": U, "cantidad": U, "kcal": N, "proteina_g": N, "carbohidratos_g": N, "grasa_g": N, "kcal_min": N, "kcal_max": N,
          "comida": COMIDA, "nota": U, "fecha": FECHA, "hora": HORA, "exacto": {"type": "boolean"}, "fuente": U}, ["descripcion", "kcal", "comida"]),

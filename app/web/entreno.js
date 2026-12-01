@@ -1598,7 +1598,7 @@ async function workoutSheet_(id) {
 }
 
 // Pulsaciones del entreno (si el reloj las tiene): gráfica con las zonas y los ejercicios debajo, media/máx./mín., zonas y gasto
-const ZCOL = { z1: "#9aa3ad", z2: "#4f9fd9", z3: "#3fae84", z4: "#e0913a", z5: "#d9473f" };
+const ZCOL = { z0: "#c9ced4", z1: "#9aa3ad", z2: "#4f9fd9", z3: "#3fae84", z4: "#e0913a", z5: "#d9473f" };
 function wkHrBlock(w, hr) {
   const NS = "http://www.w3.org/2000/svg", E = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
   const pts = hr.serie.map(([t, v]) => [((+t.slice(0, 2)) * 3600 + (+t.slice(3, 5)) * 60 + (+t.slice(6, 8) || 0)) / 60, v]);
@@ -1623,7 +1623,7 @@ function wkHrBlock(w, hr) {
     pk.length ? h("div", { class: "hrleg" }, h("span", { class: "faint" }, h("i", { class: "pkd" }), `${pk.length} esfuerzos` + (hr.series_trabajo ? ` · ${hr.series_trabajo} series` : ""))) : null,
     h("div", { class: "hrb-st" }, "Zonas"),
     h("div", { class: "hrz" }, ...hr.zonas.slice().reverse().map((z) => h("div", { class: "hrz-r" },
-      h("span", { class: "hrz-n" }, h("i", { style: { background: ZCOL[z.zona] } }), z.nombre), h("span", { class: "hrz-l faint num" }, `${z.desde}–${z.hasta}`),
+      h("span", { class: "hrz-n" }, h("i", { style: { background: ZCOL[z.zona] } }), z.nombre), h("span", { class: "hrz-l faint num" }, z.desde == null ? `< ${z.hasta + 1}` : `${z.desde}–${z.hasta}`),
       h("span", { class: "hrz-b" }, h("i", { style: { width: (100 * z.min / zMax) + "%", background: ZCOL[z.zona] } })),
       h("b", { class: "num" }, `${fmt(z.min)} min`), h("span", { class: "faint num hrz-p" }, Math.round(100 * z.min / zTot) + " %")))),
   );

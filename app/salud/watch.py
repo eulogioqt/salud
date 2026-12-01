@@ -232,13 +232,18 @@ def window_hr(conn, a, b, agent_kcal=None, sets=None):
     # Zonas: minutos en cada una (cada muestra vale hasta la siguiente, como mucho 2 min)
     lims = [int(p["hrmax"] * f) for _, _, f in ZONES]
     zt = [0.0] * len(ZONES)
+    below = 0.0
     for i, (t, v, *_) in enumerate(pts):
         w = min(2.0, (gaps[i] / 60) if i < len(gaps) else 1.0)
         k = max((j for j, l in enumerate(lims) if v >= l), default=None)
         if k is not None:
             zt[k] += w
-    zones = [{"zona": z, "nombre": n, "desde": lims[j], "hasta": (lims[j + 1] - 1) if j + 1 < len(lims) else int(p["hrmax"]),
-              "min": round(zt[j], 1)} for j, (z, n, _) in enumerate(ZONES)]
+        else:
+            below += w
+    # Por debajo de la zona 1 (menos del 50 % de tu máximo): descansos largos o andar suave
+    zones = [{"zona": "z0", "nombre": "Suave", "desde": None, "hasta": lims[0] - 1, "min": round(below, 1)}] + [
+        {"zona": z, "nombre": n, "desde": lims[j], "hasta": (lims[j + 1] - 1) if j + 1 < len(lims) else int(p["hrmax"]),
+         "min": round(zt[j], 1)} for j, (z, n, _) in enumerate(ZONES)]
     # Picos (cada esfuerzo): máximos locales que sobresalen ≥ 8 lpm de lo que hay alrededor
     peaks = []
     for i in range(1, len(vals) - 1):
