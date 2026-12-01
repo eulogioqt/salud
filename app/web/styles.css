@@ -3322,3 +3322,5 @@ button.slph { grid-template-columns: 12px 1fr auto 40px 76px; } .slrows .slr { g
 .nap-kvs { display: grid; border: 1px solid var(--line); border-radius: 12px; padding: 2px 12px; margin-bottom: 14px; }
 .nap-kv { display: grid; grid-template-columns: 1fr auto 70px; gap: 10px; align-items: center; padding: 8px 0; font-size: 14px; } .nap-kv + .nap-kv { border-top: 1px solid var(--line); }
 .nap-kv b { font-weight: 600; } .nap-kv > :last-child { justify-self: end; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .slb.hi { background: #1e2e44; color: #8fb6ee; } }
+:root[data-theme="dark"] .slb.hi { background: #1e2e44; color: #8fb6ee; }
