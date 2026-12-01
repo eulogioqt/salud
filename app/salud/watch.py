@@ -579,3 +579,10 @@ def recovery_range(conn, days=30):
     ok = [x for x in out if x["puntos"] is not None]
     return {"dias": out, "ultimo": ok[-1] if ok else None, "media": round(sum(x["puntos"] for x in ok) / len(ok)) if ok else None,
             "faltan": None if ok else max(0, 5 - max([x.get("noches_base", 0) for x in out] or [0]))}
+
+
+def naps_summary(conn, d, days=30):
+    """Siestas de los últimos días hasta d: cuántas y cuánto duran de media."""
+    from .core import shift
+    xs = [x for i in range(days) for x in naps(conn, shift(d, -i))]
+    return {"dias": days, "n": len(xs), "media_min": round(sum(x["minutos"] for x in xs) / len(xs)) if xs else None}

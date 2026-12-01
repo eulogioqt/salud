@@ -608,7 +608,7 @@ def _day_hr(c, q, b, s, d):
 @route("GET", r"/api/sleep/(\d{4}-\d{2}-\d{2})")
 def _sleep(c, q, b, s, d):
     from . import watch as W
-    return {"noche": W.sleep_night(c, d), "recomendado": W.sleep_goal_hint(c)}
+    return {"noche": W.sleep_night(c, d), "recomendado": W.sleep_goal_hint(c), "siestas_30d": W.naps_summary(c, d, 30)}
 
 
 @route("GET", r"/api/sleep")

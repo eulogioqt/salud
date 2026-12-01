@@ -1084,7 +1084,7 @@ async function mobileSheet(forced) {
     const types = [["pasos", "👟", "Pasos", info.pasos_ultimo], ["bascula", "⚖", "Báscula", info.bascula], ["entreno", "🏋", "Entrenos", info.entreno_ultimo], ["reloj", "⌚", "Reloj: pulsaciones, sueño, oxígeno…", info.reloj_ultimo]];
     // Métrica a métrica: estado (Llegando / Parado / Sin datos), de qué app llega y el último dato; el interruptor de cada una
     // decide si se guarda (apagada, lo que llegue de ella se ignora). La app de origen va en cada fila: no hace falta una lista de fuentes aparte.
-    const ST = { llegando: ["ok", "Llegando"], parado: ["warn", "Parado"], sin_datos: ["off", "Sin datos"] };
+    const ST = { llegando: ["ok", "Llegando"], parado: ["warn", "Parado"], sin_datos: ["off", "Sin datos"], esperando: ["off", "Esperando datos"] };
     const mets = (info.metricas || []).filter((m) => m.estado !== "sin_datos" || ["pasos", "fc", "sueno", "hrv", "entreno", "bascula"].includes(m.k));
     const what = h("div", null, h("div", { class: "sec-t" }, "Qué llega"), h("div", { class: "mv-mets" }, mets.map((m) => {
       const off = isOff(m.k) || (!["pasos", "bascula", "entreno"].includes(m.k) && isOff("reloj")), [c, t] = off ? ["off", "Apagado"] : ST[m.estado];
@@ -1093,12 +1093,15 @@ async function mobileSheet(forced) {
       return h("label", { class: "mv-met" + (off ? " off" : "") }, h("span", { class: "pc-dot " + c }),
         h("span", { class: "grow" }, h("b", null, m.nombre), h("span", { class: "faint sm" }, h("span", { class: "mv-st " + c }, t), off || !det ? null : " · " + det)),
         h("input", { type: "checkbox", class: "mv-sw", checked: !off, onchange: () => toggle(m.k) })); })),
-      h("div", { class: "faint sm mv-note" }, "Apagado: lo que llegue de ese dato no se guarda. Parado: llegaba y lleva tiempo sin llegar."));
+      h("div", { class: "faint sm mv-note" }, "Apagado: lo que llegue de ese dato no se guarda. Parado: llegaba y lleva tiempo sin llegar. Esperando datos: lo acabas de encender y aún no ha llegado nada nuevo."));
     const how = h("div", { class: "agent-steps simple" }, steps);
     sh.set(PLAT_NAME[os], [
       status,
       done ? what : how,
       done ? h("details", { class: "mv-how", open: howOpen, ontoggle: (e) => { howOpen = e.target.open; } }, h("summary", null, "Cómo se configura"), how) : null,
+      done ? h("button", { class: "btn ghost sm danger mv-disc", onclick: async () => {
+        if (!confirm("¿Desconectar el móvil? Se borra su clave y dejan de llegar los datos. Lo ya guardado se queda.")) return;
+        await api("DELETE", "/api/movil"); info = await api("GET", "/api/movil").catch(() => ({})); tok = null; draw(); } }, "Desconectar") : null,
       done ? h("div", { class: "faint sm mv-note" }, (ios ? "Va solo: manda lo nuevo cuando usas el iPhone (bloqueado, Apple no deja leer Salud)." : "Va solo: cada 15 minutos.") + (lastTxt ? ` Último envío ${lastTxt}.` : "")) : null,
       !done ? h("div", { class: "faint sm mv-note" }, ios ? "¿Tienes Android? " : "¿Tienes iPhone? ",
         h("button", { class: "lnk-btn", onclick: () => { os = ios ? "android" : "ios"; tok = null; draw(); } }, ios ? "Health Connect" : "Apple Salud")) : null,
@@ -1877,30 +1880,31 @@ function estimateFields(init) {
   // Comida fuera: qué es, cuánto (gramos a ojo, raciones o unidades) y los valores estimados por 100 g (o por ración/unidad);
   // el total sale solo. Al editar una ya apuntada, sus valores son los de «1 ración».
   const name = h("input", { class: "input", placeholder: "Ej.: ensaladilla rusa", value: init.name || "" });
-  const m0 = /^~?\s*(\d+(?:[.,]\d+)?)\s*g$/.exec((init.unit_label || "").trim());
-  let unit = m0 ? "g" : init.kcal != null ? "r" : "g";
-  const q = h("input", { class: "num", inputMode: "decimal", value: m0 ? m0[1] : init.kcal != null ? "1" : "", placeholder: unit === "g" ? "g" : "1", "aria-label": "Cantidad" });
+  const m0 = /^~?\s*(\d+(?:[.,]\d+)?)\s*(g|ml)$/.exec((init.unit_label || "").trim());
+  let unit = m0 ? m0[2] : init.kcal != null ? "r" : "g";
+  const isM = () => unit === "g" || unit === "ml";  // por peso o volumen: valores por 100
+  const q = h("input", { class: "num", inputMode: "decimal", value: m0 ? m0[1] : init.kcal != null ? "1" : "", placeholder: isM() ? unit : "1", "aria-label": "Cantidad" });
   const base = m0 ? 100 / parseNum(m0[1]) : 1;  // valores guardados (totales) → por 100 g o por 1
   const num = (k, ph) => h("input", { class: "input num", inputMode: "decimal", placeholder: ph || "?", value: init[k] == null ? "" : String(Math.round(init[k] * base * 10) / 10).replace(".", ",") });
   const kc = num("kcal"), p = num("protein_g", "g"), c = num("carbs_g", "g"), g = num("fat_g", "g"), mn = num("kcal_min", "kcal"), mx = num("kcal_max", "kcal");
   if (m0) { mn.value = init.kcal_min == null ? "" : String(init.kcal_min).replace(".", ","); mx.value = init.kcal_max == null ? "" : String(init.kcal_max).replace(".", ","); }
   const nota = h("input", { class: "input", placeholder: "Ingredientes, sitio, aceite…", value: init.note || "" });
   const meal = mealPill(init.meal), time = timePill(init.time);
-  const sel = h("select", { "aria-label": "Unidad", onchange: (e) => { unit = e.target.value; per.textContent = unit === "g" ? "Valores por 100 g" : unit === "r" ? "Valores por ración" : "Valores por unidad"; q.placeholder = unit === "g" ? "g" : "1"; qeBtn.classList.toggle("hidden", unit !== "g"); draw(); } },
-    h("option", { value: "g", selected: unit === "g" }, "gramos"), h("option", { value: "r", selected: unit === "r" }, "raciones"), h("option", { value: "u" }, "unidades"));
-  const per = h("b", null, unit === "g" ? "Valores por 100 g" : "Valores por ración");
+  const sel = h("select", { "aria-label": "Unidad", onchange: (e) => { unit = e.target.value; per.textContent = isM() ? `Valores por 100 ${unit}` : unit === "r" ? "Valores por ración" : "Valores por unidad"; q.placeholder = isM() ? unit : "1"; qeBtn.classList.toggle("hidden", !isM()); draw(); } },
+    h("option", { value: "g", selected: unit === "g" }, "gramos"), h("option", { value: "ml", selected: unit === "ml" }, "ml"), h("option", { value: "r", selected: unit === "r" }, "raciones"), h("option", { value: "u" }, "unidades"));
+  const per = h("b", null, isM() ? `Valores por 100 ${unit}` : "Valores por ración");
   // Gramos a ojo o pesados (como en los productos): a ojo se apunta «~150 g»
   let qe = m0 ? /^~/.test(init.unit_label.trim()) : true;
-  const qeBtn = h("button", { type: "button", class: "n-tg" + (qe ? " on" : "") + (unit === "g" ? "" : " hidden"), "data-tip": EYE_TIP, onclick: () => { qe = !qe; qeBtn.classList.toggle("on", qe); } },
+  const qeBtn = h("button", { type: "button", class: "n-tg" + (qe ? " on" : "") + (isM() ? "" : " hidden"), "data-tip": EYE_TIP, onclick: () => { qe = !qe; qeBtn.classList.toggle("on", qe); } },
     h("i", { html: EYE_SVG }), h("small", null, "A ojo"));
-  const factor = () => { const x = parseNum(q.value); return x > 0 ? (unit === "g" ? x / 100 : x) : null; };
+  const factor = () => { const x = parseNum(q.value); return x > 0 ? (isM() ? x / 100 : x) : null; };
   const tot = () => { const f_ = factor(); const t = (el) => { const x = parseNum(el.value); return f_ == null || !(x >= 0) || el.value === "" ? null : Math.round(x * f_ * 10) / 10; };
     return { kcal: t(kc), protein_g: t(p), carbs_g: t(c), fat_g: t(g) }; };
   const sumEl = h("div");
   const f = { onTotal: null };
   const draw = () => { const n = tot(); sumEl.replaceChildren(kcalBig(n)); f.onTotal && f.onTotal(n.kcal); };
   [q, kc, p, c, g].forEach((el) => el.addEventListener("input", draw));
-  const stepQ = (d) => { const x = parseNum(q.value) || 0; q.value = fmt(Math.max(unit === "g" ? 10 : 0.5, x + d * (unit === "g" ? 25 : x < 1 || (d < 0 && x <= 1) ? 0.5 : 1)), 1); draw(); };
+  const stepQ = (d) => { const x = parseNum(q.value) || 0; q.value = fmt(Math.max(isM() ? 10 : 0.5, x + d * (isM() ? 25 : x < 1 || (d < 0 && x <= 1) ? 0.5 : 1)), 1); draw(); };
   // Origen de los valores, como en los productos: etiqueta (o web del fabricante) = exactos, sin rango; estimación = con rango opcional
   let exact = init.quality === "etiqueta";
   const srcSeg = h("div", { class: "seg full src-seg" });
@@ -1927,7 +1931,7 @@ function estimateFields(init) {
     if (!(x > 0)) { toast("Pon cuánto", { error: true }); q.focus(); return null; }
     const vals = { ...n, kcal_min: exact ? null : parseNum(mn.value), kcal_max: exact ? null : parseNum(mx.value), exacto: exact };
     if ([kc, p, c, g, mn, mx].some((el) => el.value !== "" && Number.isNaN(parseNum(el.value)))) { toast("Hay un número no válido", { error: true }); return null; }
-    const lbl = unit === "g" ? `${qe ? "~" : ""}${fmt(x)} g` : unit === "r" ? (x === 1 ? "1 ración" : x === 0.5 ? "media ración" : `${fmt(x, 1)} raciones`) : (x === 1 ? "1 unidad" : `${fmt(x, 1)} unidades`);
+    const lbl = isM() ? `${qe ? "~" : ""}${fmt(x)} ${unit}` : unit === "r" ? (x === 1 ? "1 ración" : x === 0.5 ? "media ración" : `${fmt(x, 1)} raciones`) : (x === 1 ? "1 unidad" : `${fmt(x, 1)} unidades`);
     return { name: name.value.trim(), unit_label: lbl, ...vals, note: nota.value.trim() || null, meal: meal.value, time: time.value };
   };
   return f;
@@ -4231,7 +4235,7 @@ async function sleepSheet(date) {
     h("div", { class: "slrows" }, ...["despertares", "fc", "hrv", "resp", "spo2"].map(row)),
     (n.siestas || []).length ? h("div", { class: "hrb-st" }, "Siestas") : null,
     (n.siestas || []).length ? h("div", { class: "slrows" }, n.siestas.map((x) => { const lv = napLevel(x);
-      return h("button", { class: "slr nap-r", onclick: () => napSheet(x, date) }, h("span", null, `Siesta ${x.inicio}–${x.fin}`), h("b", { class: "num" }, mins(x.minutos)),
+      return h("button", { class: "slr nap-r", onclick: () => napSheet(x, n, r.siestas_30d) }, h("span", null, `Siesta ${x.inicio}–${x.fin}`), h("b", { class: "num" }, mins(x.minutos)),
         h("span", { class: "slb " + lv[0] }, lv[1]), icon("right")); })) : null,
     h("div", { class: "note" }, "Las fases las estima el reloj con el movimiento y el pulso: sirven para ver tendencias, no noches sueltas.")], null, { wide: true });
 }
@@ -4276,34 +4280,42 @@ const SLM = {
     what: () => "Oxígeno en sangre medido en la muñeca. Bajadas sueltas durante la noche son normales (y el reloj falla si te mueves).",
     move: "Si la media sale baja muchas noches o con ronquidos fuertes y cansancio de día, coméntalo con el médico (puede ser apnea)." },
 };
-// Cada despertar de la noche: hora, cuánto duró (el reloj da minutos enteros) y si cuenta como largo (más de 5 min)
+// Despertares: el resumen en tres cifras, la noche con cada despertar marcado en su sitio (los de más de 5 min, más altos)
+// y la lista con la hora y lo que duró (el reloj da minutos enteros)
 function wakeList(n) {
   const L = n.despertares_lista || [];
   if (!L.length) return null;
-  const tot = L.reduce((a, x) => a + x[1], 0), mx = Math.max(5, ...L.map((x) => x[1]));
-  return h("div", { class: "slm-w" }, h("div", { class: "slm-ws" }, h("span", null, `${L.length} ${L.length === 1 ? "despertar" : "despertares"}`), h("span", null, `${fmt(tot)} min en total`),
-      h("span", null, `${L.filter((x) => x[1] >= 5).length} de más de 5 min`)),
-    L.map(([t, m]) => h("div", { class: "slm-wr" + (m >= 5 ? " long" : "") }, h("span", { class: "num" }, t),
-      h("span", { class: "slm-wb" }, h("i", { style: { width: Math.max(3, 100 * m / mx) + "%" } }), m >= 5 ? h("u", { style: { left: (100 * 5 / mx) + "%" } }) : null),
-      h("b", { class: "num" }, m < 1 ? "< 1 min" : fmt(m) + " min"), m >= 5 ? h("span", { class: "slb mid" }, "Largo") : h("span"))));
+  const tot = L.reduce((a, x) => a + x[1], 0), nl = L.filter((x) => x[1] >= 5).length;
+  const mm = (t) => { const v = +t.slice(0, 2) * 60 + +t.slice(3, 5); return v < 720 ? v + 1440 : v; };
+  const a0 = mm(n.inicio), a1 = Math.max(a0 + 1, mm(n.fin)), pos = (t) => 100 * (mm(t) - a0) / (a1 - a0);
+  const dur = (m) => (m < 1 ? "< 1" : fmt(m)) + " min";
+  return h("div", { class: "wk2" },
+    h("div", { class: "wk2-s" }, ...[[String(L.length), L.length === 1 ? "despertar" : "despertares"], [dur(tot), "despierto"], [String(nl), "de más de 5 min"]].map(([v, l]) =>
+      h("div", null, h("b", { class: "num" }, v), h("span", null, l)))),
+    h("div", { class: "wk2-t" }, h("div", { class: "wk2-line" }, L.map(([t, m]) => h("i", { class: m >= 5 ? "long" : "", style: { left: pos(t) + "%", width: Math.max(0.8, 100 * m / (a1 - a0)) + "%" }, title: `${t} · ${dur(m)}` }))),
+      h("div", { class: "wk2-x faint num" }, h("span", null, n.inicio), h("span", null, n.fin))),
+    h("div", { class: "wk2-l" }, L.map(([t, m]) => h("div", { class: "wk2-r" }, h("span", { class: "num" }, t), h("b", { class: "num" }, dur(m)), m >= 5 ? h("span", { class: "slb mid" }, "Largo") : null))));
 }
 // Siesta: cómo de larga y a qué hora (lo que importa para notarla bien y que no quite sueño por la noche)
 const napLevel = (x) => x.minutos <= 30 ? ["ok", "Corta"] : x.minutos <= 90 ? ["mid", "Larga"] : ["low", "Muy larga"];
-function napSheet(x, date) {
-  const f = x.fases_min, h0 = +x.inicio.slice(0, 2), late = h0 >= 15, lv = napLevel(x);
+function napSheet(x, n, sum) {
+  const f = x.fases_min, lv = napLevel(x);
   const tot = f ? (f.deep + f.light + f.rem) || 1 : 1;
-  const kv = (l, v, b) => h("div", { class: "nap-kv" }, h("span", null, l), h("b", { class: "num" }, v), b || null);
+  const mm = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  const awake = n && n.fin ? mm(x.inicio) - mm(n.fin) : null;  // cuánto llevabas despierto desde que te levantaste
+  const kv = (l, v, b) => h("div", { class: "nap-kv" }, h("span", null, l), h("b", { class: "num" }, v), b || h("span"));
   sheet("Siesta", [
     h("div", { class: "slm-hero" }, h("b", { class: "num" }, x.minutos < 60 ? x.minutos + " min" : hmDur(x.minutos)), h("span", { class: "slb " + lv[0] }, lv[1]), h("span", { class: "faint" }, `${x.inicio}–${x.fin}`)),
     h("div", { class: "nap-kvs" },
       f ? ["deep", "light", "rem"].filter((k) => f[k]).map((k) => kv({ deep: "Profundo", light: "Ligero", rem: "REM" }[k], `${f[k]} min`, h("small", { class: "faint num" }, Math.round(100 * f[k] / tot) + " %"))) : null,
       f && f.awake ? kv("Despierto", `${f.awake} min`) : null,
       x.fc ? kv("Pulsaciones", `${x.fc} lpm`) : null,
-      kv("Hora", late ? "A partir de las 15:00" : "Antes de las 15:00", h("span", { class: "slb " + (late ? "mid" : "ok") }, late ? "Tarde" : "Bien"))),
+      awake != null && awake > 0 ? kv("Despierto antes", hmDur(awake).replace(/^0 h /, ""), h("small", { class: "faint" }, `desde las ${n.fin}`)) : null,
+      sum && sum.n ? kv(`Siestas en ${sum.dias} días`, String(sum.n), h("small", { class: "faint num" }, `media ${sum.media_min} min`)) : null),
     h("div", { class: "hrb-st" }, "Lo recomendado"),
     h("div", { class: "slm-lv" }, [["ok", "Corta", "10–30 min: despejas sin quedarte aturdido"], ["mid", "Larga", "30–90 min: entras en sueño profundo y al despertar cuesta más"], ["low", "Muy larga", "más de 90 min: puede quitarte sueño por la noche"]].map(([c, l, t]) =>
       h("div", { class: "slm-l" + (lv[1] === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", null, t)))),
-    h("p", { class: "slm-p faint" }, "Mejor a primera hora de la tarde: después de las 15:00 cuesta más dormirse por la noche. No cuenta en la puntuación de la noche ni en la recuperación."),
+    h("p", { class: "slm-p faint" }, "No cuenta en la puntuación de la noche ni en la recuperación."),
     h("p", { class: "slm-src" }, "Fuente: Mayo Clinic, «Napping: do's and don'ts for healthy adults».")], null, { key: "slm" });
 }
 const slmLv = (d, n, v) => d.lvv ? d.lvv(n) : d.rel ? d.rel(n) : v;

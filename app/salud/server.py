@@ -126,9 +126,12 @@ def _movil_metrics(conn):
                                           (*kinds, since)) if r[0]]
         return last, org
     out = []
+    reon = json.loads(core.get_setting(conn, "movil_reon") or "{}")
 
     def add(k, name, last, org, stale_h=48, cada=None):
         st = "sin_datos" if not last else ("llegando" if (now - _d.datetime.fromisoformat(str(last)[:19].replace(" ", "T"))).total_seconds() < stale_h * 3600 else "parado")
+        if st != "llegando" and reon.get(k) and (not last or str(last)[:19].replace(" ", "T") < reon[k]):
+            st = "esperando"  # lo acabas de volver a encender y aún no ha llegado nada nuevo
         out.append({"k": k, "nombre": name, "ultimo": last and str(last)[:16].replace("T", " "), "origenes": org, "estado": st, "cada": cada})
     sl = conn.execute("SELECT MAX(start), GROUP_CONCAT(DISTINCT origin) FROM step_buckets").fetchone()
     add("pasos", "Pasos", sl[0], [x for x in (sl[1] or "").split(",") if x])
@@ -487,6 +490,10 @@ class Handler(BaseHTTPRequestHandler):
                     off = {x for x in (core.get_setting(conn, "movil_off") or "").split(",") if x}
                     (off.add if body.get("desactivar", True) else off.discard)(body["off"])
                     core.set_setting(conn, "movil_off", ",".join(sorted(off)), "web")
+                    if not body.get("desactivar", True):  # al volver a encenderlo: «Esperando» hasta que llegue algo nuevo
+                        reon = json.loads(core.get_setting(conn, "movil_reon") or "{}")
+                        reon[body["off"]] = core.now_local().strftime("%Y-%m-%dT%H:%M:%S")
+                        core.set_setting(conn, "movil_reon", json.dumps(reon), "web")
                 return self._send(200, {"ok": True, "off": sorted(off)})
             if method == "POST":
                 return self._send(200, {"token": auth.new_api_token(MULTI, user, "pasos"), "url": self._base() + "/api/hooks/salud"})
