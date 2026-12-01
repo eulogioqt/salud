@@ -989,7 +989,16 @@ class TestRelojEntrenosYSueno(Base):
                                                  {"session_end_time": d + "T15:40:00+01:00", "duration_seconds": 1800, "stages": nap, "metadata": {"id": "s"}}]}, "movil")
         n = W.sleep_night(self.conn, d)
         self.assertEqual((n["inicio"], n["fin"], n["dormido_min"]), ("02:00", "09:00", 420))  # la siesta no estira la noche
-        self.assertEqual(n["siestas"], [{"inicio": "15:10", "fin": "15:40", "minutos": 30}])
+        self.assertEqual([(x["inicio"], x["fin"], x["minutos"]) for x in n["siestas"]], [("15:10", "15:40", 30)])
+        # Una siesta larga (4 h) que acaba por la tarde sigue siendo siesta; y la que acaba pasadas las 18:00, también
+        d2 = "2026-11-30"
+        core.ingest_health(self.conn, {"sleep": [
+            {"session_end_time": d2 + "T08:00:00+01:00", "duration_seconds": 7 * 3600, "metadata": {"id": "n2"}},
+            {"session_end_time": d2 + "T18:30:00+01:00", "duration_seconds": 4 * 3600, "metadata": {"id": "s2"}}]}, "movil")
+        n2 = W.sleep_night(self.conn, d2)
+        self.assertEqual((n2["inicio"], n2["fin"]), ("01:00", "08:00"))
+        self.assertEqual([(x["inicio"], x["fin"]) for x in n2["siestas"]], [("14:30", "18:30")])
+        self.assertEqual(W.naps(self.conn, "2026-12-01"), [])  # no pasa al día siguiente
 
     def test_dos_entrenos_seguidos(self):
         from salud import watch as W

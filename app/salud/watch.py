@@ -325,31 +325,54 @@ def day_hr(conn, d):
 
 # ----------------------------------------------------------------- sueño ---
 
-def _is_nap(r):
-    """Siesta: empieza entre las 10:00 y las 20:00 y dura 3 h o menos. No cuenta en la noche ni en su puntuación."""
-    a = _dt(r["start"])
-    b = _dt(r["end"]) if r["end"] else a
-    return 10 <= a.hour < 20 and _mins(a, b) <= 180
+def _periods(rs):
+    """Agrupa los registros de sueño en periodos (seguidos o con menos de 1 h entre medias): [(inicio, fin, [registros])]."""
+    out = []
+    for r in sorted(rs, key=lambda x: x["start"]):
+        a, b = _dt(r["start"]), _dt(r["end"] or r["start"])
+        if out and (a - out[-1][1]).total_seconds() <= 3600:
+            out[-1] = (out[-1][0], max(out[-1][1], b), out[-1][2] + [r])
+        else:
+            out.append((a, b, [r]))
+    return out
 
 
-def _day_sleep_rows(conn, d):
-    return rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND substr(COALESCE(end, start),1,10)=? ORDER BY start", (d,)))
+def _night_period(conn, d):
+    """La noche de ese día (cuenta para el día en que te despiertas): de los periodos de sueño que acaban entre las 00:00 y las
+    18:00, el más largo. Todo lo demás es siesta, dure lo que dure. Si un día la siesta fuese más larga que la noche, se
+    tomaría como noche (y la noche como siesta): se vería en la ficha y no afecta a nada más que al sueño de ese día."""
+    rs = rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND COALESCE(end, start)>? AND start<?",
+                           (_shift_iso(d, -1) + "T12:00:00", d + "T18:00:00")))
+    cand = [p for p in _periods(rs) if p[1].strftime("%Y-%m-%d") == d and p[1].hour < 18]
+    return max(cand, key=lambda p: (p[1] - p[0]).total_seconds()) if cand else None
+
+
+def _shift_iso(d, n):
+    from .core import shift
+    return shift(d, n)
 
 
 def _night_rows(conn, d):
-    """Registros de sueño de la noche que acaba ese día (la noche cuenta para el día en que te despiertas), sin las siestas."""
-    return [r for r in _day_sleep_rows(conn, d) if not _is_nap(r)]
+    p = _night_period(conn, d)
+    return p[2] if p else []
 
 
 def naps(conn, d):
-    """Siestas de ese día: [{inicio, fin, minutos}]."""
+    """Siestas de ese día: los periodos de sueño que empiezan ese día y no son ni la noche de ese día ni la del siguiente."""
+    rs = rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND start>=? AND start<?", (d + "T00:00:00", _shift_iso(d, 1) + "T00:00:00")))
+    nights = {r["key"] for n in (_night_period(conn, d), _night_period(conn, _shift_iso(d, 1))) if n for r in n[2]}
     out = []
-    for r in _day_sleep_rows(conn, d):
-        if _is_nap(r):
-            a, b = _dt(r["start"]), _dt(r["end"] or r["start"])
+    for a, b, grp in _periods([r for r in rs if r["key"] not in nights]):
+        tot = {k: 0.0 for k in ("deep", "light", "rem", "awake")}
+        for r in grp:
             dd = json.loads(r["data"] or "{}")
-            aw = sum(_mins(_dt(_local(x["start_time"])), _dt(_local(x["end_time"]))) for x in dd.get("stages") or [] if STAGE.get(str(x.get("stage"))) == "awake")
-            out.append({"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "minutos": round(_mins(a, b) - aw)})
+            for x in dd.get("stages") or []:
+                tot[STAGE.get(str(x.get("stage")), "light")] += _mins(_dt(_local(x["start_time"])), _dt(_local(x["end_time"])))
+        fc = conn.execute("SELECT AVG(value) FROM metric_samples WHERE kind='fc' AND start>=? AND start<=?",
+                          (a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"))).fetchone()[0]
+        asleep = _mins(a, b) - tot["awake"]
+        out.append({"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "minutos": round(asleep),
+                    "fases_min": {k: round(v) for k, v in tot.items()} if sum(tot.values()) else None, "fc": round(fc) if fc else None})
     return out
 
 
@@ -375,6 +398,7 @@ def sleep_night(conn, d, goal_min=None):
     asleep = tot["deep"] + tot["light"] + tot["rem"]
     wakes = sum(1 for k, s, e in segs if k == "awake" and s > a and e < b)
     wakes_long = sum(1 for k, s, e in segs if k == "awake" and s > a and e < b and _mins(s, e) >= 5)  # los de más de 5 min (referencia NSF)
+    wake_list = [[s.strftime("%H:%M"), round(_mins(s, e), 1)] for k, s, e in segs if k == "awake" and s > a and e < b]
     from .core import get_setting
     goal = goal_min or float(get_setting(conn, "sueno_objetivo_min") or 480)  # 8 h por defecto (adultos: 7–9 h)
 
@@ -408,7 +432,7 @@ def sleep_night(conn, d, goal_min=None):
     dr = (tot["deep"] + tot["rem"]) / asleep if asleep else 0
     p_q = 10 * min(1.0, dr / 0.4)
     return {"fecha": d, "inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "dormido_min": round(asleep), "en_cama_min": round(_mins(a, b)),
-            "fases_min": {k: round(v) for k, v in tot.items()}, "despertares": wakes, "despertares_largos": wakes_long, "objetivo_min": round(goal),
+            "fases_min": {k: round(v) for k, v in tot.items()}, "despertares": wakes, "despertares_largos": wakes_long, "despertares_lista": wake_list, "objetivo_min": round(goal),
             "puntos": round(p_dur + p_cont + p_reg + p_q), "partes": {"duracion": round(p_dur), "continuidad": round(p_cont), "regularidad": round(p_reg), "fases": round(p_q)},
             "desvio_hora_min": round(dev) if prev else None,
             "segmentos": [[k, s.strftime("%H:%M"), e.strftime("%H:%M")] for k, s, e in segs],

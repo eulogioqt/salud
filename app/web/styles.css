@@ -3301,3 +3301,13 @@ label.mv-met { cursor: pointer; } .mv-met.off b { color: var(--muted); } .mv-met
 button.slscore { background: transparent; }
 .sleeprow > b { white-space: nowrap; } .sleeprow > .faint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .n-b.off.on-ph { background: var(--accent); color: #fff; }
+.slm-w { margin: 4px 0 14px; } .slm-wr { display: grid; grid-template-columns: 44px 1fr 62px; gap: 10px; align-items: center; font-size: 13.5px; padding: 3px 0; }
+.slm-wr i { display: block; height: 8px; border-radius: 4px; background: color-mix(in srgb, #e0913a 45%, transparent); min-width: 4px; } .slm-wr.long i { background: #e0913a; }
+.slm-wr b { text-align: right; font-weight: 600; } .slm-l > span:last-child { text-align: right; }
+.slph.nap { grid-template-columns: 12px 1fr auto 44px; }
+/* Cabecera de fichas grandes (entreno): título, debajo fecha · hora · peso en gris y la descripción como texto normal, con aire entre cada cosa */
+.sheet.big-title .sheet-h h2 { line-height: 1.15; }
+.sheet.big-title .sheet-sub { margin-top: 4px; font-size: 13px; }
+.sheet.big-title .sheet-desc { margin-top: 10px; font-size: 14.5px; line-height: 1.45; color: var(--muted); opacity: 1; font-style: normal; }
+.sheet.big-title .title-row { row-gap: 6px; }
+.wk-hd.sm > * { height: 24px !important; font-size: 13px; }

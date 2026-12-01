@@ -1080,7 +1080,7 @@ async function mobileSheet(forced) {
     ];
     const lastTxt = last && agoTxt(last) !== "—" ? agoTxt(last) : null;
     const status = h("div", { class: "mv-status" + (done ? " ok" : "") }, h("span", { class: "pc-dot " + (done ? "ok" : "off") }),
-      done ? h("span", { class: "mv-st2" }, h("b", null, "Conectado"), lastTxt ? h("span", null, "Último envío " + lastTxt) : null) : h("span", null, "Aún no ha llegado nada: aquí pondrá «Conectado» con el primer envío."));
+      done ? h("span", { class: "mv-st2" }, h("b", null, "Conectado")) : h("span", null, "Aún no ha llegado nada: aquí pondrá «Conectado» con el primer envío."));
     const types = [["pasos", "👟", "Pasos", info.pasos_ultimo], ["bascula", "⚖", "Báscula", info.bascula], ["entreno", "🏋", "Entrenos", info.entreno_ultimo], ["reloj", "⌚", "Reloj: pulsaciones, sueño, oxígeno…", info.reloj_ultimo]];
     // Métrica a métrica: estado (Llegando / Parado / Sin datos), de qué app llega y el último dato; el interruptor de cada una
     // decide si se guarda (apagada, lo que llegue de ella se ignora). La app de origen va en cada fila: no hace falta una lista de fuentes aparte.
@@ -1099,7 +1099,7 @@ async function mobileSheet(forced) {
       status,
       done ? what : how,
       done ? h("details", { class: "mv-how", open: howOpen, ontoggle: (e) => { howOpen = e.target.open; } }, h("summary", null, "Cómo se configura"), how) : null,
-      done ? h("div", { class: "faint sm mv-note" }, ios ? "Va solo: manda lo nuevo cuando usas el iPhone (bloqueado, Apple no deja leer Salud)." : "Va solo: cada 15 minutos.") : null,
+      done ? h("div", { class: "faint sm mv-note" }, (ios ? "Va solo: manda lo nuevo cuando usas el iPhone (bloqueado, Apple no deja leer Salud)." : "Va solo: cada 15 minutos.") + (lastTxt ? ` Último envío ${lastTxt}.` : "")) : null,
       !done ? h("div", { class: "faint sm mv-note" }, ios ? "¿Tienes Android? " : "¿Tienes iPhone? ",
         h("button", { class: "lnk-btn", onclick: () => { os = ios ? "android" : "ios"; tok = null; draw(); } }, ios ? "Health Connect" : "Apple Salud")) : null,
     ], null);
@@ -1111,7 +1111,8 @@ async function mobileSheet(forced) {
 // Nombre de la app que escribió un dato en Health Connect / Salud
 const appName = (o) => ({ "com.huami.watch.hmwatchmanager": "Zepp", "com.hevy": "Hevy", "com.google.android.apps.fitness": "Google Fit", "com.sec.android.app.shealth": "Samsung Health",
   "com.mi.health": "Mi Fitness", "com.xiaomi.wearable": "Mi Fitness", "com.fitbit.FitbitMobile": "Fitbit", "com.garmin.android.apps.connectmobile": "Garmin", "com.huawei.health": "Huawei Salud",
-  "com.ouraring.oura": "Oura", "com.whoop.android": "Whoop", "com.withings.wiscale2": "Withings", "android": "Móvil", "phone": "Móvil" }[o] || (/iphone/i.test(o) ? "iPhone" : /watch/i.test(o) ? "Apple Watch" : o.split(".").pop()));
+  "com.ouraring.oura": "Oura", "com.whoop.android": "Whoop", "com.withings.wiscale2": "Withings", "android": "Móvil", "phone": "Móvil", "com.xiaomi.hm.health": "Zepp Life", "com.huami.midong": "Zepp Life", "com.huami.watch": "Zepp" }[o]
+  || (/xiaomi|mi\.health|miwear/i.test(o) ? "Mi Fitness" : /huami|zepp/i.test(o) ? "Zepp" : /iphone/i.test(o) ? "iPhone" : /apple.*watch|watch$/i.test(o) ? "Apple Watch" : /com\.apple\.health/i.test(o) ? "iPhone" : o.split(".").pop()));
 // Hevy a través del agente: Salud no puede conectarse a Hevy (solo acepta apps dadas de alta por ellos); tu agente sí.
 // Sale «Conectado» en cuanto el agente sube un entreno tal cual viene de Hevy (no con capturas).
 // «Claude y ChatGPT»: los agentes que han avisado de que tienen Hevy
@@ -4227,9 +4228,11 @@ async function sleepSheet(date) {
     goalRow,
     h("div", { class: "card2 slcard" }, svg, h("div", { class: "slphases" }, ...["deep", "light", "rem", "awake"].map(prow))),
     h("div", { class: "hrb-st" }, "Durante la noche"),
-    h("div", { class: "slrows" }, ...["eficiencia", "despertares", "fc", "hrv", "resp", "spo2"].map(row)),
+    h("div", { class: "slrows" }, ...["despertares", "fc", "hrv", "resp", "spo2"].map(row)),
     (n.siestas || []).length ? h("div", { class: "hrb-st" }, "Siestas") : null,
-    (n.siestas || []).length ? h("div", { class: "slrows" }, n.siestas.map((x) => h("div", { class: "slr" }, h("span", null, `${x.inicio}–${x.fin}`), h("b", { class: "num" }, mins(x.minutos)), h("span"), h("span")))) : null,
+    (n.siestas || []).length ? h("div", { class: "slrows" }, n.siestas.map((x) => { const lv = napLevel(x);
+      return h("button", { class: "slr", onclick: () => napSheet(x, date) }, h("span", null, `Siesta ${x.inicio}–${x.fin}`), h("b", { class: "num" }, mins(x.minutos)),
+        h("span", { class: "slb " + lv[0] }, lv[1]), icon("right")); })) : null,
     h("div", { class: "note" }, "Las fases las estima el reloj con el movimiento y el pulso: sirven para ver tendencias, no noches sueltas.")], null, { wide: true });
 }
 // Métricas del sueño: nombre, cómo se enseña, rangos (con su fuente) y la explicación de la ficha
@@ -4273,6 +4276,20 @@ const SLM = {
     what: () => "Oxígeno en sangre medido en la muñeca. Bajadas sueltas durante la noche son normales (y el reloj falla si te mueves).",
     move: "Si la media sale baja muchas noches o con ronquidos fuertes y cansancio de día, coméntalo con el médico (puede ser apnea)." },
 };
+// Siesta: cómo de larga y a qué hora (lo que importa para notarla bien y que no quite sueño por la noche)
+const napLevel = (x) => x.minutos <= 30 ? ["ok", "Corta"] : x.minutos <= 90 ? ["mid", "Larga"] : ["low", "Muy larga"];
+function napSheet(x, date) {
+  const f = x.fases_min, late = +x.inicio.slice(0, 2) >= 17, lv = napLevel(x);
+  const tot = f ? (f.deep + f.light + f.rem) || 1 : 1;
+  sheet("Siesta", [
+    h("div", { class: "slm-hero" }, h("b", { class: "num" }, x.minutos < 60 ? x.minutos + " min" : hmDur(x.minutos)), h("span", { class: "slb " + lv[0] }, lv[1]), h("span", { class: "faint" }, `${x.inicio}–${x.fin}`)),
+    f ? h("div", { class: "slphases" }, ...[["deep", "Profundo"], ["light", "Ligero"], ["rem", "REM"], ["awake", "Despierto"]].filter(([k]) => f[k]).map(([k, l]) =>
+      h("div", { class: "slph nap" }, h("i", { class: "hy " + k }), h("span", null, l), h("b", { class: "num" }, f[k] + " min"), h("small", { class: "faint num" }, k === "awake" ? "" : Math.round(100 * f[k] / tot) + " %")))) : null,
+    x.fc ? h("div", { class: "slrows" }, h("div", { class: "slr" }, h("span", null, "Pulsaciones"), h("b", { class: "num" }, x.fc + " lpm"), h("span"), h("span"))) : null,
+    h("div", { class: "slm-lv" }, [["ok", "Corta", "hasta 30 min: descansa sin dejarte aturdido"], ["mid", "Larga", "30–90 min: entra en sueño profundo; al despertar cuesta más"], ["low", "Muy larga", "más de 90 min: puede quitarte sueño por la noche"]].map(([c, l, t]) =>
+      h("div", { class: "slm-l" + (lv[1] === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", null, t)))),
+    h("p", { class: "slm-p faint" }, (late ? "Ha sido a partir de las 17:00: las siestas tarde retrasan el sueño de la noche. " : "") + "No cuenta en la puntuación de la noche ni en la recuperación; sí suma a lo que duermes en el día.")], null, { key: "slm" });
+}
 const slmLv = (d, n, v) => d.lvv ? d.lvv(n) : d.rel ? d.rel(n) : v;
 const slmLevel = (d, v) => { if (v == null || !d.lv) return null; return d.lv.find(([a, b]) => v >= a && v <= b) || null; };
 function slmSheet(k, n) {
@@ -4281,6 +4298,8 @@ function slmSheet(k, n) {
     h("div", { class: "slm-hero" }, h("b", { class: "num" }, v == null ? "—" : d.fmt(v)), lvl ? h("span", { class: "slb " + lvl[2] }, lvl[3]) : null, d.rel && rel != null ? h("span", { class: "faint" }, `${rel > 0 ? "+" : ""}${rel} % frente a tu media`) : null),
     d.lv ? h("div", { class: "slm-lv" }, d.lv.map(([a, b, c, l, t]) => h("div", { class: "slm-l" + (lvl && lvl[3] === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", { class: "num" }, t)))) : null,
     h("p", { class: "slm-p" }, d.what(n)),
+    k === "despertares" && (n.despertares_lista || []).length ? h("div", { class: "slm-w" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Cada despertar"),
+      n.despertares_lista.map(([t, m]) => h("div", { class: "slm-wr" + (m >= 5 ? " long" : "") }, h("span", { class: "num" }, t), h("i", { style: { width: Math.min(100, m * 4) + "%" } }), h("b", { class: "num" }, m < 1 ? "< 1 min" : fmt(m) + " min")))) : null,
     d.move ? h("p", { class: "slm-p faint" }, d.move) : null], null, { key: "slm" });
 }
 function sleepGoalSheet(goal, rec, done) {
