@@ -4290,7 +4290,7 @@ function wakeList(n) {
   const a0 = mm(n.inicio), a1 = Math.max(a0 + 1, mm(n.fin)), pos = (t) => 100 * (mm(t) - a0) / (a1 - a0);
   const dur = (m) => (m < 1 ? "< 1" : fmt(m)) + " min";
   return h("div", { class: "wk2" },
-    h("div", { class: "wk2-s" }, ...[[String(L.length), L.length === 1 ? "despertar" : "despertares"], [dur(tot), "despierto"], [String(nl), "de más de 5 min"]].map(([v, l]) =>
+    h("div", { class: "wk2-s" }, ...[[dur(tot), "despierto en total"], [String(nl), "de más de 5 min"]].map(([v, l]) =>
       h("div", null, h("b", { class: "num" }, v), h("span", null, l)))),
     h("div", { class: "wk2-t" }, h("div", { class: "wk2-line" }, L.map(([t, m]) => h("i", { class: m >= 5 ? "long" : "", style: { left: pos(t) + "%", width: Math.max(0.8, 100 * m / (a1 - a0)) + "%" }, title: `${t} · ${dur(m)}` }))),
       h("div", { class: "wk2-x faint num" }, h("span", null, n.inicio), h("span", null, n.fin))),
