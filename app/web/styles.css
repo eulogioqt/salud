@@ -3353,3 +3353,7 @@ button.slph { grid-template-columns: 12px 1fr auto 40px 76px; } .slrows .slr { g
 .lvb-bar u small { position: absolute; bottom: calc(100% + 3px); left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 650; white-space: nowrap; color: var(--text); }
 .lvb-x b { font-size: 13px; } .lvb-x span { font-size: 12.5px; }
 @media (prefers-color-scheme: dark) { .mv-status .mv-disc { color: #ef8a83; } }
+.lvb-bar u.r small { left: auto; right: -2px; transform: none; } .lvb-bar u.l small { left: -2px; transform: none; }
+.unir-l { display: grid; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-top: 4px; }
+.unir-r { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 0; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.unir-r + .unir-r { border-top: 1px solid var(--line); } .unir-r .grow { display: grid; gap: 2px; } .unir-r small { color: var(--muted); font-size: 12.5px; } .unir-r svg { width: 16px; height: 16px; color: var(--faint); }

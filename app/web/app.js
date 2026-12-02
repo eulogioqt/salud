@@ -1218,9 +1218,9 @@ function detActions(id, ws, done) {
   const asoc = ws && ws.length ? h("button", { class: "btn sm", onclick: () => {
     const sh = sheet("¿Con qué entreno lo unes?", [
       h("p", { class: "muted wz-p" }, "Si es el mismo entreno que uno ya subido (por ejemplo, empezaste tarde en Hevy), se unen: el aviso desaparece y las pulsaciones del reloj pasan a ese entreno."),
-      h("div", { class: "list" }, ws.map((w) => h("button", { class: "item b", onclick: async () => { sh.close(); await go("asociar", { workout_id: w.id }); } },
-        h("div", { class: "it-m" }, h("div", { class: "nm" }, w.title), h("div", { class: "sub" }, [w.start_time, w.duration_min ? fmt(w.duration_min) + " min" : null].filter(Boolean).join(" · "))),
-        h("span", { class: "chev" }, icon("right")))))], null, { center: true, key: "unir" }); } }, "Unir a…") : null;
+      h("div", { class: "unir-l" }, ws.map((w) => h("button", { class: "unir-r", onclick: async () => { sh.close(); await go("asociar", { workout_id: w.id }); } },
+        h("span", { class: "grow" }, h("b", null, w.title), h("small", null, [w.start_time, w.duration_min ? fmt(w.duration_min) + " min" : null].filter(Boolean).join(" · "))),
+        icon("right"))))], null, { center: true, key: "unir" }); } }, "Unir a…") : null;
   return h("div", { class: "det-g-a" }, asoc, h("button", { class: "btn sm", title: "Crea el entreno con lo que midió el reloj (duración y pulsaciones), sin Hevy", onclick: () => go("importar") }, "Guardar sin Hevy"),
     h("span", { class: "grow" }), h("button", { class: "btn sm ghost", onclick: () => go("descartar") }, "Descartar"));
 }
@@ -4330,7 +4330,7 @@ function napSheet(x, n, sum) {
 // L: [[clase, nombre, breve]]; cur: el nombre del tuyo; pos: 0–1 a lo largo de la escala (o null); val: tu valor, ya con su unidad
 function lvBlock(L, cur, pos, val) {
   return h("div", { class: "lvb" }, h("div", { class: "lvb-bar" }, L.map(([c, l]) => h("i", { class: c + (cur === l ? " on" : "") })),
-      pos != null ? h("u", { style: { left: `${Math.max(1, Math.min(99, pos * 100))}%` } }, val ? h("small", { class: "num" }, val) : null) : null),
+      pos != null ? h("u", { class: pos > 0.85 ? "r" : pos < 0.15 ? "l" : "", style: { left: `${Math.max(1, Math.min(99, pos * 100))}%` } }, val ? h("small", { class: "num" }, val) : null) : null),
     h("div", { class: "lvb-x", style: { gridTemplateColumns: `repeat(${L.length}, minmax(0, 1fr))` } }, L.map(([c, l, t]) => h("div", { class: cur === l ? "on" : "" }, h("b", null, l), h("span", { class: "num" }, t)))));
 }
 // Dónde cae un valor en la escala: tramos de igual ancho; en los abiertos (primero y último) se toma el ancho del vecino
@@ -4353,7 +4353,7 @@ function slmSheet(k, n) {
     k === "despertares" ? wakeList(n) : null,
     d.lv ? (() => { const lvv = slmLv(d, n, v);
       return lvBlock(d.lv.map(([a, b, c, l, t], i) => [c, l, (d.sh || [])[i] || t]), lvl && lvl[3], lvPos(d.lv.map(([a, b]) => [a, b]), lvv),
-        d.rel ? `${lvv > 0 ? "+" : ""}${lvv} %` : k === "despertares" ? String(lvv) : d.fmt(v)); })() : null,
+        d.rel ? `${lvv > 0 ? "+" : ""}${lvv} %` : k === "despertares" ? `${lvv} de más de 5 min` : d.fmt(v)); })() : null,
     h("p", { class: "slm-p" }, d.what(n)),
     d.move ? h("p", { class: "slm-p faint" }, d.move) : null,
     d.src ? h("p", { class: "slm-src" }, "Fuente: " + d.src) : null], null, { key: "slm" });
