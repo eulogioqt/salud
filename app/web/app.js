@@ -1080,7 +1080,10 @@ async function mobileSheet(forced) {
     ];
     const lastTxt = last && agoTxt(last) !== "—" ? agoTxt(last) : null;
     const status = h("div", { class: "mv-status" + (done ? " ok" : "") }, h("span", { class: "pc-dot " + (done ? "ok" : "off") }),
-      done ? h("span", { class: "mv-st2" }, h("b", null, "Conectado")) : h("span", null, "Aún no ha llegado nada: aquí pondrá «Conectado» con el primer envío."));
+      done ? h("span", { class: "mv-st2 grow" }, h("b", null, "Conectado")) : h("span", null, "Aún no ha llegado nada: aquí pondrá «Conectado» con el primer envío."),
+      done ? h("button", { class: "btn ghost sm mv-disc", onclick: async () => {
+        if (!confirm("¿Desconectar el móvil? Se borra su clave y dejan de llegar los datos. Lo ya guardado se queda.")) return;
+        await api("DELETE", "/api/movil"); info = await api("GET", "/api/movil").catch(() => ({})); tok = null; draw(); } }, "Desconectar") : null);
     const types = [["pasos", "👟", "Pasos", info.pasos_ultimo], ["bascula", "⚖", "Báscula", info.bascula], ["entreno", "🏋", "Entrenos", info.entreno_ultimo], ["reloj", "⌚", "Reloj: pulsaciones, sueño, oxígeno…", info.reloj_ultimo]];
     // Métrica a métrica: estado (Llegando / Parado / Sin datos), de qué app llega y el último dato; el interruptor de cada una
     // decide si se guarda (apagada, lo que llegue de ella se ignora). La app de origen va en cada fila: no hace falta una lista de fuentes aparte.
@@ -1098,10 +1101,6 @@ async function mobileSheet(forced) {
     sh.set(PLAT_NAME[os], [
       status,
       done ? what : how,
-      done ? h("details", { class: "mv-how", open: howOpen, ontoggle: (e) => { howOpen = e.target.open; } }, h("summary", null, "Cómo se configura"), how) : null,
-      done ? h("button", { class: "btn ghost sm danger mv-disc", onclick: async () => {
-        if (!confirm("¿Desconectar el móvil? Se borra su clave y dejan de llegar los datos. Lo ya guardado se queda.")) return;
-        await api("DELETE", "/api/movil"); info = await api("GET", "/api/movil").catch(() => ({})); tok = null; draw(); } }, "Desconectar") : null,
       done ? h("div", { class: "faint sm mv-note" }, (ios ? "Va solo: manda lo nuevo cuando usas el iPhone (bloqueado, Apple no deja leer Salud)." : "Va solo: cada 15 minutos.") + (lastTxt ? ` Último envío ${lastTxt}.` : "")) : null,
       !done ? h("div", { class: "faint sm mv-note" }, ios ? "¿Tienes Android? " : "¿Tienes iPhone? ",
         h("button", { class: "lnk-btn", onclick: () => { os = ios ? "android" : "ios"; tok = null; draw(); } }, ios ? "Health Connect" : "Apple Salud")) : null,
@@ -1741,6 +1740,10 @@ function addSheet(meal) {
 
 // Receta al apuntarla: raciones (escala todo), lo que suma y, plegados, sus alimentos (cambiar la cantidad o quitar alguno solo esta vez)
 function templateForm(t, init) {
+  // Cuánto te sirves, a ojo (como en los productos): lo llevan todas las entradas de la receta
+  let qtyEst = false;
+  const qeBtn = h("button", { type: "button", class: "n-tg", "data-tip": EYE_TIP, onclick: () => { qtyEst = !qtyEst; qeBtn.classList.toggle("on", qtyEst); } },
+    h("i", { html: EYE_SVG }), h("small", null, "A ojo"));
   const nServ = t.servings > 1 ? t.servings : 1;
   const rows = t.items.map((it) => ({ it, on: true, qty: it.quantity, inp: null }));
   const food = (id) => foodById(id) || {};
@@ -1776,12 +1779,12 @@ function templateForm(t, init) {
   form.el = h("div", null,
     nHead(mono(t.name, "habitual", t.image, true), t.name,
       ["Receta", `${t.items.length} alimentos`, t.cooked_g ? `${fmt(t.cooked_g)} g al terminar` : null].filter(Boolean).join(" · ")),
-    h("div", { class: "n-amt" }, stepperEl(serv, stepServ), unitEl),
+    h("div", { class: "n-amt" }, stepperEl(serv, stepServ), unitEl, qeBtn),
     sumEl, fold, whenPills(meal, time));
   form.total = total;
   form.value = () => {
     if (rows.some((r) => r.on && !(r.qty > 0))) { toast("Cantidad no válida", { error: true }); return null; }
-    return { meal: meal.value, time: time.value, items: rows.map((r) => ({ id: r.it.id, quantity: r.qty, skip: !r.on })) };
+    return { meal: meal.value, time: time.value, qty_est: qtyEst, items: rows.map((r) => ({ id: r.it.id, quantity: r.qty, skip: !r.on })) };
   };
   draw();
   return form;
@@ -2435,19 +2438,17 @@ function foodEditor(f, opt = {}) {
   let offCode = (src0.match(/(\d{8,14})/) || [])[1] || null;
   const srcKind0 = /^open food facts/i.test(src0) ? "off" : isNew || f.status === "etiqueta" ? "etiqueta" : "estimacion";
   const srcSel = new EventTarget(); srcSel.value = srcKind0;
-  // Dos opciones (Etiqueta / Estimación) y, con Etiqueta, una casilla «De Open Food Facts»
+  // Dos opciones (Etiqueta / Estimación). Con Etiqueta: si tiene código de Open Food Facts, viene de ahí (sin casilla); si no, se puede escanear
   const srcSeg = h("div", { class: "src-box" });
   const setSrc = (k) => { if (srcSel.value === k) return; srcSel.value = k; srcSel.dispatchEvent(new Event("change")); dirtyF(); };
   const drawSrc = () => {
     const lbl = srcSel.value !== "estimacion";
     srcSeg.replaceChildren(...[
       h("div", { class: "seg full src-seg" }, [["etiqueta", "Etiqueta", lbl], ["estimacion", "Estimación", !lbl]].map(([k, l, on]) =>
-        h("button", { type: "button", class: on ? "on" : "", onclick: () => !on && setSrc(k === "etiqueta" && offCode && /^open food facts/i.test(src0) ? "off" : k) }, l))),
-      lbl ? h("label", { class: "chk src-off" }, h("input", { type: "checkbox", checked: srcSel.value === "off", onchange: (e) => setSrc(e.target.checked ? "off" : "etiqueta") }),
-        h("span", null, "De Open Food Facts")) : null,
-      offCode ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Código de barras"), h("b", { class: "num" }, offCode)),
+        h("button", { type: "button", class: on ? "on" : "", onclick: () => !on && setSrc(k === "etiqueta" && offCode ? "off" : k) }, l))),
+      lbl && offCode ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Open Food Facts · código de barras"), h("b", { class: "num" }, offCode)),
         h("button", { type: "button", class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(offCode); toast("Código copiado"); } catch (_) { toast(offCode); } } }, "Copiar"))
-        : srcSel.value === "off" ? h("div", { class: "ean-row miss" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Código de barras"), h("b", null, "Sin código")),
+        : lbl ? h("div", { class: "ean-row miss" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Código de barras"), h("b", null, "Sin código")),
           h("button", { type: "button", class: "btn sm", onclick: () => scanBarcode(async (code) => { const o = await api("GET", "/api/off?q=" + encodeURIComponent(code)); if (o.missing) return toast("Ese código no está en Open Food Facts", { error: true }); applyOff(o); }) }, "Escanear")) : null].filter(Boolean));
   };
   srcSel.addEventListener("change", drawSrc); drawSrc();
@@ -4230,7 +4231,8 @@ async function sleepSheet(date) {
     h("div", { class: "slhero" }, h("div", null, h("b", { class: "num" }, hmDur(n.dormido_min)), h("span", null, `${n.inicio} → ${n.fin}`)),
       h("button", { class: "slscore " + lv[0], onclick: () => slmSheet("puntos", n) }, h("b", { class: "num" }, String(n.puntos)), h("span", null, lv[1]))),
     goalRow,
-    h("div", { class: "card2 slcard" }, svg, h("div", { class: "slphases" }, ...["deep", "light", "rem", "awake"].map(prow))),
+    h("div", { class: "card2 slcard" }, svg),
+    h("div", { class: "slphases" }, ...["deep", "light", "rem", "awake"].map(prow)),
     h("div", { class: "hrb-st" }, "Durante la noche"),
     h("div", { class: "slrows" }, ...["despertares", "fc", "hrv", "resp", "spo2"].map(row)),
     (n.siestas || []).length ? h("div", { class: "hrb-st" }, "Siestas") : null,
@@ -4313,10 +4315,18 @@ function napSheet(x, n, sum) {
       awake != null && awake > 0 ? kv("Despierto antes", hmDur(awake).replace(/^0 h /, ""), h("small", { class: "faint" }, `desde las ${n.fin}`)) : null,
       sum && sum.n ? kv(`Siestas en ${sum.dias} días`, String(sum.n), h("small", { class: "faint num" }, `media ${sum.media_min} min`)) : null),
     h("div", { class: "hrb-st" }, "Lo recomendado"),
-    h("div", { class: "slm-lv" }, [["ok", "Corta", "10–30 min: despejas sin quedarte aturdido"], ["mid", "Larga", "30–90 min: entras en sueño profundo y al despertar cuesta más"], ["low", "Muy larga", "más de 90 min: puede quitarte sueño por la noche"]].map(([c, l, t]) =>
-      h("div", { class: "slm-l" + (lv[1] === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", null, t)))),
+    lvBlock([["ok", "Corta", "10–30 min: despejas sin quedarte aturdido"], ["mid", "Larga", "30–90 min: entras en sueño profundo y al despertar cuesta más"], ["low", "Muy larga", "más de 90 min: puede quitarte sueño por la noche"]], lv[1]),
     h("p", { class: "slm-p faint" }, "No cuenta en la puntuación de la noche ni en la recuperación."),
     h("p", { class: "slm-src" }, "Fuente: Mayo Clinic, «Napping: do's and don'ts for healthy adults».")], null, { key: "slm" });
+}
+// Rangos de una ficha (Bajo / Normal / Alto…): [[clase, nombre, rango]] y el tuyo marcado.
+// LVS elige el diseño mientras se prueban: "lista" (filas como el resto de la ficha), "barra" (escala por tramos) o "caja" (el anterior)
+let LVS = "lista";
+function lvBlock(L, cur) {
+  if (LVS === "caja") return h("div", { class: "slm-lv" }, L.map(([c, l, t]) => h("div", { class: "slm-l" + (cur === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", { class: "num" }, t))));
+  if (LVS === "barra") return h("div", { class: "lvb" }, h("div", { class: "lvb-bar" }, L.map(([c, l]) => h("i", { class: c + (cur === l ? " on" : "") }))),
+    h("div", { class: "lvb-x", style: { gridTemplateColumns: `repeat(${L.length}, minmax(0, 1fr))` } }, L.map(([c, l, t]) => h("div", { class: cur === l ? "on" : "" }, h("b", null, l), h("span", { class: "num" }, t)))));
+  return h("div", { class: "lvl" }, L.map(([c, l, t]) => h("div", { class: "lvl-r" + (cur === l ? " on" : "") }, h("i", { class: "lvl-d " + c }), h("span", null, l), h("span", { class: "num" }, t), cur === l ? h("b", null, "Tú") : h("span"))));
 }
 const slmLv = (d, n, v) => d.lvv ? d.lvv(n) : d.rel ? d.rel(n) : v;
 const slmLevel = (d, v) => { if (v == null || !d.lv) return null; return d.lv.find(([a, b]) => v >= a && v <= b) || null; };
@@ -4325,7 +4335,7 @@ function slmSheet(k, n) {
   sheet(d.name, [
     h("div", { class: "slm-hero" }, h("b", { class: "num" }, v == null ? "—" : d.fmt(v)), lvl ? h("span", { class: "slb " + lvl[2] }, lvl[3]) : null, d.rel && rel != null ? h("span", { class: "faint" }, `${rel > 0 ? "+" : ""}${rel} % frente a tu media`) : null),
     k === "despertares" ? wakeList(n) : null,
-    d.lv ? h("div", { class: "slm-lv" }, d.lv.map(([a, b, c, l, t]) => h("div", { class: "slm-l" + (lvl && lvl[3] === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", { class: "num" }, t)))) : null,
+    d.lv ? lvBlock(d.lv.map(([a, b, c, l, t]) => [c, l, t]), lvl && lvl[3]) : null,
     h("p", { class: "slm-p" }, d.what(n)),
     d.move ? h("p", { class: "slm-p faint" }, d.move) : null,
     d.src ? h("p", { class: "slm-src" }, "Fuente: " + d.src) : null], null, { key: "slm" });

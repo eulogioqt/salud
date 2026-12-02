@@ -1208,6 +1208,8 @@ def apply_template(conn, tid, data, source="web"):
             q = _num(o.get("quantity", it["quantity"] * k), "cantidad", 0.0001, 100000, allow_none=False)
             ids.append(_insert_food_entry(conn, d, meal, it["food_id"], o.get("unit_key", it["unit_key"]), q, time,
                                           None, tid))
+        if data.get("qty_est") and ids:  # la cantidad de la receta, a ojo: lo llevan todas sus entradas
+            conn.execute("UPDATE entries SET qty_est=1 WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)
     return {"ok": True, "entry_ids": ids}
 
 

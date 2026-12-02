@@ -3335,3 +3335,14 @@ button.slph { grid-template-columns: 12px 1fr auto 40px 76px; } .slrows .slr { g
 .wk2-l { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 18px; border-top: 1px solid var(--line); }
 .wk2-r { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 14px; } .wk2-r b { margin-left: auto; font-weight: 600; } .wk2-r .slb { margin-left: 2px; }
 .nap-kv { grid-template-columns: 1fr auto minmax(0, auto); } .nap-kv > small, .nap-kv > :last-child { white-space: nowrap; }
+/* Fases fuera de la tarjeta del hipnograma: mismos márgenes que «Durante la noche» */
+.slcard + .slphases { margin: 10px 0 0; } .slphases button.slph { padding: 7px 0; font-size: 14px; }
+/* Rangos de las fichas de sueño: lista con los mismos márgenes que el resto, o escala por tramos */
+.lvl { margin: 0 0 14px; border-top: 1px solid var(--line); }
+.lvl-r { display: grid; grid-template-columns: 10px 1fr auto 28px; gap: 10px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.lvl-r.on { color: var(--text); font-weight: 600; } .lvl-r > b { font-size: 11.5px; color: var(--accent); text-align: right; }
+.lvl-d { width: 9px; height: 9px; border-radius: 50%; } .lvl-d.ok { background: #22a06b; } .lvl-d.mid { background: #b8b2a6; } .lvl-d.low { background: var(--warn); } .lvl-d.hi { background: #3b6fb6; }
+.lvb { margin: 2px 0 16px; } .lvb-bar { display: flex; gap: 3px; } .lvb-bar i { flex: 1; height: 8px; border-radius: 4px; opacity: .35; }
+.lvb-bar i.ok { background: #22a06b; } .lvb-bar i.mid { background: #b8b2a6; } .lvb-bar i.low { background: var(--warn); } .lvb-bar i.hi { background: #3b6fb6; } .lvb-bar i.on { opacity: 1; height: 12px; margin-top: -2px; }
+.lvb-x { display: grid; gap: 3px; margin-top: 6px; } .lvb-x > div { display: grid; gap: 1px; font-size: 12px; color: var(--muted); text-align: center; } .lvb-x b { font-weight: 600; font-size: 12.5px; } .lvb-x .on { color: var(--text); }
+.mv-status .mv-disc { color: var(--muted); padding: 4px 10px; } .mv-status.ok .mv-disc:hover { color: var(--bad, #c0392b); }
