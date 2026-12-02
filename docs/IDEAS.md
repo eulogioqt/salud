@@ -37,6 +37,14 @@ Fuentes: [Apple · Seguimiento del ciclo](https://support.apple.com/120356), [Cl
 ## Gráfica de peso
 - En Evolución, la gráfica completa (pesajes, estimados, no cuenta, media y esperado). En Hoy, la minigráfica de 7 días: solo la línea gris, pesajes rellenos y estimados huecos.
 
+## Pulso continuo durante el entreno (probar después del despliegue de diciembre)
+Zepp escribe en Health Connect una pulsación por minuto aunque el reloj mida más; Hevy coge el pulso continuo directamente del reloj por Bluetooth, no lo escribe en Health Connect y su API pública no lo da.
+- **Android**: «Heart Rate Monitor» (F-Droid, `com.github.heartratemonitor_compose`, código abierto) se conecta al pulso que comparte el reloj, funciona en segundo plano y lo manda a un webhook. Apuntarlo a Salud y escribir el traductor con el primer envío (el servidor guarda lo que llega aunque no lo entienda). Alternativa: FITIV Pulse (graba por Bluetooth y escribe en Health Connect, pero hay que iniciarla aparte).
+- **iPhone**: apps como «Bluetooth Heart Rate Monitor» (App Store) graban el pulso por Bluetooth en segundo plano y lo guardan en Apple Salud; Conduit ya lo manda.
+- Primera prueba: activar «Compartir frecuencia cardíaca» en el reloj, empezar un entreno en Hevy y comprobar si la otra app también recibe el pulso a la vez.
+- La app ya guarda varias muestras por minuto (mismo registro, distinta hora) y con más de una por minuto marca los esfuerzos en la gráfica del entreno.
+- Una PWA no sirve: Chrome solo deja usar el Bluetooth con la página abierta en pantalla.
+
 ## Otros
 - Notificaciones en el móvil (PWA con Web Push o app con Capacitor).
 - Revisar productos con Open Food Facts; catálogo de ejercicios de Hevy y Strength Level.
