@@ -295,6 +295,8 @@ def workout_hr(conn, wid):
             ga, gb = datetime.fromisoformat("%sT%s:00" % (w["date"], g["inicio"])), datetime.fromisoformat("%sT%s:00" % (w["date"], g["fin"]))
             if _mins(max(a, ga), min(b, gb)) >= 0.7 * _mins(ga, gb):
                 a, b = min(a, ga), max(b, gb)
+            elif g["como"] == "elegido" and _mins(max(a, ga), min(b, gb)) <= 0:
+                a, b = ga, gb  # unido a mano y sin coincidir en la hora: la hora buena es la del reloj (p. ej. empezaste tarde en Hevy)
     ag = None
     if w["activity_id"]:
         r = conn.execute("SELECT kcal_net FROM activities WHERE id=? AND deleted_at IS NULL", (w["activity_id"],)).fetchone()

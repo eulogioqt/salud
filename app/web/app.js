@@ -4315,7 +4315,7 @@ function napSheet(x, n, sum) {
       awake != null && awake > 0 ? kv("Despierto antes", hmDur(awake).replace(/^0 h /, ""), h("small", { class: "faint" }, `desde las ${n.fin}`)) : null,
       sum && sum.n ? kv(`Siestas en ${sum.dias} días`, String(sum.n), h("small", { class: "faint num" }, `media ${sum.media_min} min`)) : null),
     h("div", { class: "hrb-st" }, "Lo recomendado"),
-    lvBlock([["ok", "Corta", "10–30 min: despejas sin quedarte aturdido"], ["mid", "Larga", "30–90 min: entras en sueño profundo y al despertar cuesta más"], ["low", "Muy larga", "más de 90 min: puede quitarte sueño por la noche"]], lv[1]),
+    lvBlock([["ok", "Corta", "10–30 min", "despejas sin quedarte aturdido"], ["mid", "Larga", "30–90 min", "entras en profundo y al despertar cuesta más"], ["low", "Muy larga", "más de 90 min", "puede quitarte sueño por la noche"]], lv[1]),
     h("p", { class: "slm-p faint" }, "No cuenta en la puntuación de la noche ni en la recuperación."),
     h("p", { class: "slm-src" }, "Fuente: Mayo Clinic, «Napping: do's and don'ts for healthy adults».")], null, { key: "slm" });
 }
@@ -4326,7 +4326,8 @@ function lvBlock(L, cur) {
   if (LVS === "caja") return h("div", { class: "slm-lv" }, L.map(([c, l, t]) => h("div", { class: "slm-l" + (cur === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", { class: "num" }, t))));
   if (LVS === "barra") return h("div", { class: "lvb" }, h("div", { class: "lvb-bar" }, L.map(([c, l]) => h("i", { class: c + (cur === l ? " on" : "") }))),
     h("div", { class: "lvb-x", style: { gridTemplateColumns: `repeat(${L.length}, minmax(0, 1fr))` } }, L.map(([c, l, t]) => h("div", { class: cur === l ? "on" : "" }, h("b", null, l), h("span", { class: "num" }, t)))));
-  return h("div", { class: "lvl" }, L.map(([c, l, t]) => h("div", { class: "lvl-r" + (cur === l ? " on" : "") }, h("i", { class: "lvl-d " + c }), h("span", null, l), h("span", { class: "num" }, t), cur === l ? h("b", null, "Tú") : h("span"))));
+  return h("div", { class: "rgl" }, L.map(([c, l, t, d]) => h("div", { class: "rgl-r" + (cur === l ? " on" : "") }, h("i", { class: "rgl-d " + c }),
+    h("span", { class: "rgl-t" }, l, d ? h("small", null, d) : null), h("span", { class: "num" }, t), cur === l ? h("b", null, "Tú") : h("span"))));
 }
 const slmLv = (d, n, v) => d.lvv ? d.lvv(n) : d.rel ? d.rel(n) : v;
 const slmLevel = (d, v) => { if (v == null || !d.lv) return null; return d.lv.find(([a, b]) => v >= a && v <= b) || null; };
