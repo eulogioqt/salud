@@ -1214,8 +1214,13 @@ function stepsSheet(st) {
 // los datos del reloj (para quien no usa Hevy) o descartarlo. Descartar no borra pulsaciones ni pasos.
 function detActions(id, ws, done) {
   const go = async (acc, body) => { await act(() => api("POST", `/api/sessions/${id}/${acc}`, body || {}), { descartar: "Descartado", asociar: "Asociado", importar: "Guardado" }[acc]); done && done(); };
-  const asoc = ws && ws.length ? h("label", { class: "btn sm det-sel", title: "Es el mismo entreno que uno ya subido: se unen (sus pulsaciones van a ese entreno)" }, "Unir a…", icon("chev"), h("select", { onchange: (e) => e.target.value && go("asociar", { workout_id: +e.target.value }) },
-    h("option", { value: "" }, "Es el mismo entreno que…"), ws.map((w) => h("option", { value: w.id }, `${w.title}${w.start_time ? " · " + w.start_time : ""}`)))) : null;
+  // «Unir a…»: cuando el reloj y Hevy son el mismo entreno pero no coinciden en la hora. Se elige de una lista cuál es.
+  const asoc = ws && ws.length ? h("button", { class: "btn sm", onclick: () => {
+    const sh = sheet("¿Con qué entreno lo unes?", [
+      h("p", { class: "muted wz-p" }, "Si es el mismo entreno que uno ya subido (por ejemplo, empezaste tarde en Hevy), se unen: el aviso desaparece y las pulsaciones del reloj pasan a ese entreno."),
+      h("div", { class: "list" }, ws.map((w) => h("button", { class: "item b", onclick: async () => { sh.close(); await go("asociar", { workout_id: w.id }); } },
+        h("div", { class: "it-m" }, h("div", { class: "nm" }, w.title), h("div", { class: "sub" }, [w.start_time, w.duration_min ? fmt(w.duration_min) + " min" : null].filter(Boolean).join(" · "))),
+        h("span", { class: "chev" }, icon("right")))))], null, { center: true, key: "unir" }); } }, "Unir a…") : null;
   return h("div", { class: "det-g-a" }, asoc, h("button", { class: "btn sm", title: "Crea el entreno con lo que midió el reloj (duración y pulsaciones), sin Hevy", onclick: () => go("importar") }, "Guardar sin Hevy"),
     h("span", { class: "grow" }), h("button", { class: "btn sm ghost", onclick: () => go("descartar") }, "Descartar"));
 }
@@ -2448,8 +2453,7 @@ function foodEditor(f, opt = {}) {
         h("button", { type: "button", class: on ? "on" : "", onclick: () => !on && setSrc(k === "etiqueta" && offCode ? "off" : k) }, l))),
       lbl && offCode ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Open Food Facts · código de barras"), h("b", { class: "num" }, offCode)),
         h("button", { type: "button", class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(offCode); toast("Código copiado"); } catch (_) { toast(offCode); } } }, "Copiar"))
-        : lbl ? h("div", { class: "ean-row miss" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Código de barras"), h("b", null, "Sin código")),
-          h("button", { type: "button", class: "btn sm", onclick: () => scanBarcode(async (code) => { const o = await api("GET", "/api/off?q=" + encodeURIComponent(code)); if (o.missing) return toast("Ese código no está en Open Food Facts", { error: true }); applyOff(o); }) }, "Escanear")) : null].filter(Boolean));
+        : null].filter(Boolean));
   };
   srcSel.addEventListener("change", drawSrc); drawSrc();
   const status = { get value() { return srcSel.value === "estimacion" ? "estimacion" : "etiqueta"; }, set value(_) {} };
@@ -4245,40 +4249,40 @@ async function sleepSheet(date) {
 // Rangos: National Sleep Foundation (Ohayon 2017) para eficiencia, despertares y tiempo despierto; fases según la
 // proporción habitual en adultos jóvenes (Ohayon 2004); respiración y oxígeno, valores clínicos de referencia.
 const SLM = {
-  puntos: { src: "Fórmula de Salud: duración frente a tu objetivo, ratos despierto, regularidad y fases.", name: "Puntuación", val: (n) => n.puntos, fmt: (v) => String(v), lv: [[0, 59, "low", "Mal", "0–59"], [60, 74, "mid", "Regular", "60–74"], [75, 89, "ok", "Bien", "75–89"], [90, 100, "ok", "Muy bien", "90–100"]],
+  puntos: { sh: ["0–59", "60–74", "75–89", "90–100"], src: "Fórmula de Salud: duración frente a tu objetivo, ratos despierto, regularidad y fases.", name: "Puntuación", val: (n) => n.puntos, fmt: (v) => String(v), lv: [[0, 59, "low", "Mal", "0–59"], [60, 74, "mid", "Regular", "60–74"], [75, 89, "ok", "Bien", "75–89"], [90, 100, "ok", "Muy bien", "90–100"]],
     what: (n) => `Resume la noche de 0 a 100: duración frente a tu objetivo (${n.partes.duracion} de 45), ratos despierto (${n.partes.continuidad} de 25), acostarte a tu hora de siempre (${n.partes.regularidad} de 20) y profundo + REM (${n.partes.fases} de 10).`,
     move: "Lo que más pesa es dormir tus horas. Después, no despertarte mucho y mantener la hora de acostarte." },
-  deep: { src: "Carskadon y Dement, proporción normal de cada fase en adultos jóvenes (sueño profundo 13–23 %).", name: "Profundo", val: (n) => Math.round(100 * n.fases_min.deep / Math.max(1, n.dormido_min)), fmt: (v) => v + " %", lv: [[0, 12, "low", "Bajo", "menos del 13 %"], [13, 23, "ok", "Normal", "13–23 %"], [24, 100, "hi", "Alto", "más del 23 %"]],
+  deep: { sh: ["< 13 %", "13–23 %", "> 23 %"], src: "Carskadon y Dement, proporción normal de cada fase en adultos jóvenes (sueño profundo 13–23 %).", name: "Profundo", val: (n) => Math.round(100 * n.fases_min.deep / Math.max(1, n.dormido_min)), fmt: (v) => v + " %", lv: [[0, 12, "low", "Bajo", "menos del 13 %"], [13, 23, "ok", "Normal", "13–23 %"], [24, 100, "hi", "Alto", "más del 23 %"]],
     what: () => "La fase en la que más se recupera el cuerpo: baja el pulso, se repara el músculo y se fija lo aprendido. Se concentra en la primera mitad de la noche.",
     move: "Lo reducen el alcohol, cenar tarde y fuerte, el calor en la habitación y acostarse a horas distintas. Lo sube el ejercicio (no justo antes de dormir) y la falta de sueño de días anteriores." },
-  light: { src: "Carskadon y Dement: N1 (2–5 %) + N2 (45–55 %) en adultos jóvenes.", name: "Ligero", val: (n) => Math.round(100 * n.fases_min.light / Math.max(1, n.dormido_min)), fmt: (v) => v + " %", lv: [[0, 46, "low", "Bajo", "menos del 47 %"], [47, 60, "ok", "Normal", "47–60 %"], [61, 100, "hi", "Alto", "más del 60 %"]],
+  light: { sh: ["< 47 %", "47–60 %", "> 60 %"], src: "Carskadon y Dement: N1 (2–5 %) + N2 (45–55 %) en adultos jóvenes.", name: "Ligero", val: (n) => Math.round(100 * n.fases_min.light / Math.max(1, n.dormido_min)), fmt: (v) => v + " %", lv: [[0, 46, "low", "Bajo", "menos del 47 %"], [47, 60, "ok", "Normal", "47–60 %"], [61, 100, "hi", "Alto", "más del 60 %"]],
     what: () => "La fase de paso entre las demás y la mayor parte de la noche. No es «sueño malo»: también descansa.",
     move: "Si sube mucho es porque bajan el profundo o el REM (alcohol, ruido, una noche corta)." },
-  rem: { src: "Carskadon y Dement, proporción normal de REM en adultos jóvenes (20–25 %).", name: "REM", val: (n) => Math.round(100 * n.fases_min.rem / Math.max(1, n.dormido_min)), fmt: (v) => v + " %", lv: [[0, 19, "low", "Bajo", "menos del 20 %"], [20, 25, "ok", "Normal", "20–25 %"], [26, 100, "hi", "Alto", "más del 25 %"]],
+  rem: { sh: ["< 20 %", "20–25 %", "> 25 %"], src: "Carskadon y Dement, proporción normal de REM en adultos jóvenes (20–25 %).", name: "REM", val: (n) => Math.round(100 * n.fases_min.rem / Math.max(1, n.dormido_min)), fmt: (v) => v + " %", lv: [[0, 19, "low", "Bajo", "menos del 20 %"], [20, 25, "ok", "Normal", "20–25 %"], [26, 100, "hi", "Alto", "más del 25 %"]],
     what: () => "Cuando se sueña. Ayuda a la memoria y al ánimo. Se concentra al final de la noche, por eso es lo primero que se pierde al dormir poco.",
     move: "Lo reducen el alcohol (mucho), despertarse antes de tiempo y algunos medicamentos. Tras noches cortas, el cuerpo recupera REM." },
-  awake: { src: "National Sleep Foundation, indicadores de calidad del sueño (Ohayon y cols., 2017).", name: "Despierto", val: (n) => n.fases_min.awake, fmt: (v) => v + " min", lv: [[0, 20, "ok", "Normal", "hasta 20 min"], [21, 50, "mid", "Algo alto", "21–50 min"], [51, 999, "low", "Alto", "más de 50 min"]],
+  awake: { sh: ["≤ 20 min", "21–50", "> 50"], src: "National Sleep Foundation, indicadores de calidad del sueño (Ohayon y cols., 2017).", name: "Despierto", val: (n) => n.fases_min.awake, fmt: (v) => v + " min", lv: [[0, 20, "ok", "Normal", "hasta 20 min"], [21, 50, "mid", "Algo alto", "21–50 min"], [51, 999, "low", "Alto", "más de 50 min"]],
     what: () => "Minutos despierto entre que te dormiste y te levantaste. Incluye despertares cortos que no se recuerdan.",
     move: "Lo suben el alcohol, la cafeína por la tarde, ir al baño (beber mucho al final del día), el ruido y la luz." },
-  eficiencia: { src: "National Sleep Foundation (Ohayon y cols., 2017).", name: "Eficiencia", sub: () => "dormido del tiempo en la cama", val: (n) => Math.round(100 * n.dormido_min / Math.max(1, n.en_cama_min)), fmt: (v) => v + " %",
+  eficiencia: { sh: ["< 75 %", "75–84 %", "≥ 85 %"], src: "National Sleep Foundation (Ohayon y cols., 2017).", name: "Eficiencia", sub: () => "dormido del tiempo en la cama", val: (n) => Math.round(100 * n.dormido_min / Math.max(1, n.en_cama_min)), fmt: (v) => v + " %",
     lv: [[0, 74, "low", "Baja", "menos del 75 %"], [75, 84, "mid", "Regular", "75–84 %"], [85, 100, "ok", "Buena", "85 % o más"]],
     what: (n) => `Tiempo dormido entre tiempo en la cama: ${hmDur(n.dormido_min)} de ${hmDur(n.en_cama_min)} (${n.inicio}–${n.fin}). El reloj empieza a contar cuando detecta que te duermes, no cuando te acuestas, así que suele salir alta: si tardas en dormirte, eso no se ve aquí.`,
     move: "La bajan los ratos despierto. Ayuda ir a la cama con sueño y no quedarse en ella despierto mucho rato." },
-  despertares: { src: "National Sleep Foundation, indicadores de calidad del sueño (Ohayon y cols., 2017).", name: "Despertares", sub: (n) => `${n.despertares_largos ?? "—"} de más de 5 min`, val: (n) => n.despertares, lvv: (n) => n.despertares_largos ?? null, fmt: (v) => String(v),
+  despertares: { sh: ["0–1", "2–3", "4 o más"], src: "National Sleep Foundation, indicadores de calidad del sueño (Ohayon y cols., 2017).", name: "Despertares", sub: (n) => `${n.despertares_largos ?? "—"} de más de 5 min`, val: (n) => n.despertares, lvv: (n) => n.despertares_largos ?? null, fmt: (v) => String(v),
     lv: [[0, 1, "ok", "Normal", "0 o 1 de más de 5 min"], [2, 3, "mid", "Algunos", "2 o 3 de más de 5 min"], [4, 99, "low", "Muchos", "4 o más de más de 5 min"]],
     what: (n) => `Te despertaste ${n.despertares} veces; ${n.despertares_largos ?? "—"} de más de 5 minutos. Para valorarlo se cuentan solo esos: la referencia de la National Sleep Foundation usa los de más de 5 min: uno o ninguno es buena señal; cuatro o más, sueño de peor calidad. Los cortos casi nunca se recuerdan y son normales.`,
     move: "Alcohol, cafeína, ir al baño, calor, ruido, estrés." },
-  fc: { src: "Sleep Foundation y Cleveland Clinic: dormido el pulso baja respecto al reposo; 40–70 lpm en adultos sanos.", name: "Pulsaciones", sub: (n) => n.fc ? `mín. ${fmt(n.fc.min)}` : "", val: (n) => n.fc ? Math.round(n.fc.media) : null, fmt: (v) => v + " lpm", lv: [[0, 39, "low", "Bajas", "menos de 40 lpm"], [40, 70, "ok", "Normal", "40–70 lpm"], [71, 300, "hi", "Altas", "más de 70 lpm"]],
+  fc: { sh: ["< 40", "40–70", "> 70"], src: "Sleep Foundation y Cleveland Clinic: dormido el pulso baja respecto al reposo; 40–70 lpm en adultos sanos.", name: "Pulsaciones", sub: (n) => n.fc ? `mín. ${fmt(n.fc.min)}` : "", val: (n) => n.fc ? Math.round(n.fc.media) : null, fmt: (v) => v + " lpm", lv: [[0, 39, "low", "Bajas", "menos de 40 lpm"], [40, 70, "ok", "Normal", "40–70 lpm"], [71, 300, "hi", "Altas", "más de 70 lpm"]],
     what: () => "Pulsaciones medias dormido. Bajan respecto al día y, con buena forma física, aún más. Lo útil es compararlas contigo: unas cuantas por encima de lo habitual indican que el cuerpo no ha descansado.",
     move: "Las suben el alcohol (mucho), cenar tarde, entrenar muy duro ese día, el calor y ponerse enfermo." },
-  hrv: { src: "No hay un rango general (depende de cada persona): se compara contigo, como hacen Oura o Whoop. El ±10 % es el criterio de Salud.", name: "HRV", sub: (n) => n.hrv_base ? `tu media ${fmt(n.hrv_base)} ms` : "tu media sale con 3 noches", val: (n) => n.hrv ? Math.round(n.hrv.media) : null, fmt: (v) => v + " ms",
+  hrv: { sh: ["< −10 %", "±10 %", "> +10 %"], src: "No hay un rango general (depende de cada persona): se compara contigo, como hacen Oura o Whoop. El ±10 % es el criterio de Salud.", name: "HRV", sub: (n) => n.hrv_base ? `tu media ${fmt(n.hrv_base)} ms` : "tu media sale con 3 noches", val: (n) => n.hrv ? Math.round(n.hrv.media) : null, fmt: (v) => v + " ms",
     rel: (n) => n.hrv && n.hrv_base ? Math.round(100 * (n.hrv.media / n.hrv_base - 1)) : null, lv: [[-999, -11, "low", "Baja", "más de un 10 % por debajo de tu media"], [-10, 10, "ok", "Normal", "±10 % de tu media"], [11, 999, "hi", "Alta", "más de un 10 % por encima"]],
     what: (n) => `Variabilidad del pulso: cuánto cambia el tiempo entre latidos. Cada persona tiene la suya (no hay un número «bueno» general), por eso se compara con tu media de las últimas noches${n.hrv_base ? `: ${fmt(n.hrv_base)} ms` : ""}. Más de un 10 % por encima: descansado; más de un 10 % por debajo: cansancio, estrés, alcohol o enfermedad.`,
     move: "La bajan el alcohol, dormir poco, entrenar muy duro y el estrés. La suben dormir bien, la constancia y la forma aeróbica." },
-  resp: { src: "Sleep Foundation: 12–20 respiraciones por minuto en adultos.", name: "Respiración", val: (n) => n.resp ? Math.round(n.resp.media * 10) / 10 : null, fmt: (v) => fmt(v, 1) + " rpm", lv: [[0, 11.9, "low", "Baja", "menos de 12 rpm"], [12, 20, "ok", "Normal", "12–20 rpm"], [20.1, 99, "hi", "Alta", "más de 20 rpm"]],
+  resp: { sh: ["< 12", "12–20", "> 20"], src: "Sleep Foundation: 12–20 respiraciones por minuto en adultos.", name: "Respiración", val: (n) => n.resp ? Math.round(n.resp.media * 10) / 10 : null, fmt: (v) => fmt(v, 1) + " rpm", lv: [[0, 11.9, "low", "Baja", "menos de 12 rpm"], [12, 20, "ok", "Normal", "12–20 rpm"], [20.1, 99, "hi", "Alta", "más de 20 rpm"]],
     what: () => "Respiraciones por minuto dormido. Suele ser muy estable de una noche a otra en cada persona.",
     move: "Si sube varias noches seguidas sin motivo, puede ser el principio de un catarro o fiebre." },
-  spo2: { src: "Sleep Foundation: 95–100 % es lo normal; por debajo del 90 %, bajo.", name: "Oxígeno (SpO₂)", sub: (n) => n.spo2 ? `mín. ${fmt(n.spo2.min)} %` : "", val: (n) => n.spo2 ? Math.round(n.spo2.media) : null, fmt: (v) => v + " %", lv: [[0, 89, "low", "Bajo", "menos del 90 %"], [90, 94, "mid", "Algo bajo", "90–94 %"], [95, 100, "ok", "Normal", "95 % o más"]],
+  spo2: { sh: ["< 90 %", "90–94 %", "≥ 95 %"], src: "Sleep Foundation: 95–100 % es lo normal; por debajo del 90 %, bajo.", name: "Oxígeno (SpO₂)", sub: (n) => n.spo2 ? `mín. ${fmt(n.spo2.min)} %` : "", val: (n) => n.spo2 ? Math.round(n.spo2.media) : null, fmt: (v) => v + " %", lv: [[0, 89, "low", "Bajo", "menos del 90 %"], [90, 94, "mid", "Algo bajo", "90–94 %"], [95, 100, "ok", "Normal", "95 % o más"]],
     what: () => "Oxígeno en sangre medido en la muñeca. Bajadas sueltas durante la noche son normales (y el reloj falla si te mueves).",
     move: "Si la media sale baja muchas noches o con ronquidos fuertes y cansancio de día, coméntalo con el médico (puede ser apnea)." },
 };
@@ -4315,19 +4319,30 @@ function napSheet(x, n, sum) {
       awake != null && awake > 0 ? kv("Despierto antes", hmDur(awake).replace(/^0 h /, ""), h("small", { class: "faint" }, `desde las ${n.fin}`)) : null,
       sum && sum.n ? kv(`Siestas en ${sum.dias} días`, String(sum.n), h("small", { class: "faint num" }, `media ${sum.media_min} min`)) : null),
     h("div", { class: "hrb-st" }, "Lo recomendado"),
-    lvBlock([["ok", "Corta", "10–30 min", "despejas sin quedarte aturdido"], ["mid", "Larga", "30–90 min", "entras en profundo y al despertar cuesta más"], ["low", "Muy larga", "más de 90 min", "puede quitarte sueño por la noche"]], lv[1]),
+    lvBlock([["ok", "Corta", "hasta 30 min"], ["mid", "Larga", "30–90 min"], ["low", "Muy larga", "más de 90"]], lv[1], lvPos([[0, 30], [31, 90], [91, 999]], x.minutos), x.minutos + " min"),
+    h("p", { class: "slm-p" }, lv[1] === "Corta" ? "Corta: despejas sin quedarte aturdido." : lv[1] === "Larga" ? "Larga: entras en sueño profundo y al despertar cuesta más." : "Muy larga: puede quitarte sueño por la noche."),
     h("p", { class: "slm-p faint" }, "No cuenta en la puntuación de la noche ni en la recuperación."),
     h("p", { class: "slm-src" }, "Fuente: Mayo Clinic, «Napping: do's and don'ts for healthy adults».")], null, { key: "slm" });
 }
 // Rangos de una ficha (Bajo / Normal / Alto…): [[clase, nombre, rango]] y el tuyo marcado.
 // LVS elige el diseño mientras se prueban: "lista" (filas como el resto de la ficha), "barra" (escala por tramos) o "caja" (el anterior)
-let LVS = "lista";
-function lvBlock(L, cur) {
-  if (LVS === "caja") return h("div", { class: "slm-lv" }, L.map(([c, l, t]) => h("div", { class: "slm-l" + (cur === l ? " on" : "") }, h("span", { class: "slb " + c }, l), h("span", { class: "num" }, t))));
-  if (LVS === "barra") return h("div", { class: "lvb" }, h("div", { class: "lvb-bar" }, L.map(([c, l]) => h("i", { class: c + (cur === l ? " on" : "") }))),
+// Escala por tramos con una raya donde estás tú (y tu valor encima); debajo de cada tramo, su nombre y un texto breve.
+// L: [[clase, nombre, breve]]; cur: el nombre del tuyo; pos: 0–1 a lo largo de la escala (o null); val: tu valor, ya con su unidad
+function lvBlock(L, cur, pos, val) {
+  return h("div", { class: "lvb" }, h("div", { class: "lvb-bar" }, L.map(([c, l]) => h("i", { class: c + (cur === l ? " on" : "") })),
+      pos != null ? h("u", { style: { left: `${Math.max(1, Math.min(99, pos * 100))}%` } }, val ? h("small", { class: "num" }, val) : null) : null),
     h("div", { class: "lvb-x", style: { gridTemplateColumns: `repeat(${L.length}, minmax(0, 1fr))` } }, L.map(([c, l, t]) => h("div", { class: cur === l ? "on" : "" }, h("b", null, l), h("span", { class: "num" }, t)))));
-  return h("div", { class: "rgl" }, L.map(([c, l, t, d]) => h("div", { class: "rgl-r" + (cur === l ? " on" : "") }, h("i", { class: "rgl-d " + c }),
-    h("span", { class: "rgl-t" }, l, d ? h("small", null, d) : null), h("span", { class: "num" }, t), cur === l ? h("b", null, "Tú") : h("span"))));
+}
+// Dónde cae un valor en la escala: tramos de igual ancho; en los abiertos (primero y último) se toma el ancho del vecino
+function lvPos(R, v) {
+  if (v == null || !R.length) return null;
+  const n = R.length, i = Math.max(0, R.findIndex(([a, b]) => v <= b)), k = i < 0 ? n - 1 : i;
+  const [a, b] = R[k], w = (x) => x[1] - x[0];
+  let f;
+  if (k === 0 && n > 1) f = 1 - Math.min(1, (R[1][0] - v) / Math.max(1, w(R[1])));
+  else if (k === n - 1 && n > 1) f = Math.min(1, (v - a) / Math.max(1, w(R[n - 2])));
+  else f = (v - a) / Math.max(0.5, b - a);
+  return (k + Math.max(0, Math.min(1, f))) / n;
 }
 const slmLv = (d, n, v) => d.lvv ? d.lvv(n) : d.rel ? d.rel(n) : v;
 const slmLevel = (d, v) => { if (v == null || !d.lv) return null; return d.lv.find(([a, b]) => v >= a && v <= b) || null; };
@@ -4336,7 +4351,9 @@ function slmSheet(k, n) {
   sheet(d.name, [
     h("div", { class: "slm-hero" }, h("b", { class: "num" }, v == null ? "—" : d.fmt(v)), lvl ? h("span", { class: "slb " + lvl[2] }, lvl[3]) : null, d.rel && rel != null ? h("span", { class: "faint" }, `${rel > 0 ? "+" : ""}${rel} % frente a tu media`) : null),
     k === "despertares" ? wakeList(n) : null,
-    d.lv ? lvBlock(d.lv.map(([a, b, c, l, t]) => [c, l, t]), lvl && lvl[3]) : null,
+    d.lv ? (() => { const lvv = slmLv(d, n, v);
+      return lvBlock(d.lv.map(([a, b, c, l, t], i) => [c, l, (d.sh || [])[i] || t]), lvl && lvl[3], lvPos(d.lv.map(([a, b]) => [a, b]), lvv),
+        d.rel ? `${lvv > 0 ? "+" : ""}${lvv} %` : k === "despertares" ? String(lvv) : d.fmt(v)); })() : null,
     h("p", { class: "slm-p" }, d.what(n)),
     d.move ? h("p", { class: "slm-p faint" }, d.move) : null,
     d.src ? h("p", { class: "slm-src" }, "Fuente: " + d.src) : null], null, { key: "slm" });
