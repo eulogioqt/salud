@@ -3372,10 +3372,15 @@ button.slph { grid-template-columns: 12px 1fr auto 40px 76px; } .slrows .slr { g
 .rgx-b { position: relative; flex: 1; min-width: 0; padding: 0; border: 0; background: none; cursor: pointer; }
 .rgx-b i { position: absolute; left: 15%; right: 15%; border-radius: 3px; background: #8a86e6; }
 .rgx-b:hover i { background: #6b5bd2; }
-/* Gráfica pequeña de los últimos 7 días en las fichas de sueño */
-.wkb { margin: 4px 0 40px; } .wkb-c { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 92px; }
-.wkb-d { display: grid; grid-template-rows: 16px 1fr 16px; justify-items: center; align-items: end; text-align: center; }
-.wkb-d i { width: 60%; max-width: 26px; border-radius: 4px 4px 2px 2px; background: #b8b2a6; opacity: .6; align-self: end; }
-.wkb-d.on i { background: #8a86e6; opacity: 1; } .wkb-d small { font-size: 11.5px; color: var(--muted); align-self: end; } .wkb-d span { font-size: 11.5px; color: var(--faint); }
-.wkb-d.on span, .wkb-d.on small { color: var(--text); font-weight: 600; }
 .rgx-b i { left: 50%; right: auto; width: min(70%, 22px); transform: translateX(-50%); }
+/* Evolución → Sueño: barras del periodo (despertares de cada noche, siestas de cada día) */
+.pbar-s { margin: -4px 0 10px; font-size: 12.5px; }
+.pbar-c { display: flex; gap: 3px; height: 84px; align-items: stretch; }
+.pbar-d { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 3px; }
+.pbar-d i { width: 70%; max-width: 22px; border-radius: 3px 3px 1px 1px; }
+.pbar.wake .pbar-d i { background: var(--warn); opacity: .75; } .pbar.nap .pbar-d i { background: #8a86e6; }
+.pbar-d small { font-size: 11px; color: var(--muted); line-height: 1; }
+/* La noche frente a tu semana: una línea pequeña solo cuando se sale bastante */
+.vsw { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; font-weight: 450; }
+.vsw.bad { color: var(--warn); }
+.slph-n { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }

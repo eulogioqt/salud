@@ -299,28 +299,21 @@ def window_hr(conn, a, b, agent_kcal=None, sets=None):
 
 
 def workout_hr(conn, wid):
-    """Pulsaciones de un entreno: el rato del entreno (el de la sesión del reloj asociada si la hay, que es más exacto)."""
+    """Pulsaciones de un entreno: siempre en el rato de Hevy; si el reloj unido siguió después, se avisa."""
     w = row(conn.execute("SELECT * FROM workouts WHERE id=? AND deleted_at IS NULL", (wid,)).fetchone())
     if not w or not w["start_time"]:
         return None
     a = datetime.fromisoformat("%sT%s:00" % (w["date"], w["start_time"][:5]))
     b = a + timedelta(minutes=w["duration_min"] or 60)
     nota = None
-    for g in detected(conn, w["date"]):  # Hevy manda: solo se ajusta a la sesión del reloj si es de este entreno (no si abarca dos)
+    for g in detected(conn, w["date"]):  # la sesión del reloj unida a este entreno
         if g["workout_id"] != wid:
             continue
         rel = [x for x in g["sesiones"] if x["app"] != "Hevy" and x["fin"]]  # solo las del reloj (la copia de Hevy no cuenta)
         if not rel:
             continue
-        ga = datetime.fromisoformat("%sT%s:00" % (w["date"], min(x["inicio"] for x in rel)))
         gb = datetime.fromisoformat("%sT%s:00" % (w["date"], max(x["fin"] for x in rel)))
-        if g["como"] == "elegido" and _mins(max(a, ga), min(b, gb)) <= 0:
-            a, b = ga, gb  # unido a mano y sin coincidir en la hora: la hora buena es la del reloj (p. ej. empezaste tarde en Hevy)
-            continue
-        # Hevy manda (empieza y acaba cuando marcas las series); del reloj solo se aprovecha si arrancó un poco antes
-        # (hasta 10 min: calentamiento antes de abrir Hevy). Si el reloj se paró tarde, lo de después no cuenta.
-        if timedelta(0) < a - ga <= timedelta(minutes=10):
-            a = ga
+        # Cuenta siempre el rato de Hevy (de «Empezar» a «Terminar»); del reloj solo se avisa si siguió después
         if (gb - b) >= timedelta(minutes=3):
             nota = {"quien": "reloj", "min": round(_mins(b, gb))}
     ag = None
@@ -540,6 +533,7 @@ def sleep_range(conn, days=30):
                         "despertares": n.get("despertares_largos"), "hrv": (n["hrv"] or {}).get("media"), "fc": (n["fc"] or {}).get("media"), "fases_min": n["fases_min"]})
     if not out:
         return {"noches": [], "resumen": None}
+    sies = [{"fecha": shift(t, -i), "min": sum(x["minutos"] for x in naps(conn, shift(t, -i)))} for i in range(days - 1, -1, -1)]
     bed = [int(x["inicio"][:2]) * 60 + int(x["inicio"][3:]) for x in out]
     bed = [b + 1440 if b < 720 else b for b in bed]
     mb = sum(bed) / len(bed)
@@ -550,7 +544,7 @@ def sleep_range(conn, days=30):
     wk = [x for x in out if datetime.fromisoformat(x["fecha"]).weekday() < 5]
     we = [x for x in out if datetime.fromisoformat(x["fecha"]).weekday() >= 5]
     from .core import get_setting
-    return {"noches": out, "resumen": {"media_min": round(avg("dormido_min")), "puntos": round(avg("puntos")), "noches": len(out),
+    return {"noches": out, "siestas": sies, "resumen": {"media_min": round(avg("dormido_min")), "puntos": round(avg("puntos")), "noches": len(out),
             "hora_media": "%02d:%02d" % (int(mb // 60) % 24, int(mb % 60)), "desvio_min": round((sum((b - mb) ** 2 for b in bed) / len(bed)) ** 0.5),
             "levanta_media": "%02d:%02d" % (int(mu // 60) % 24, int(mu % 60)), "levanta_desvio_min": round((sum((u - mu) ** 2 for u in up) / len(up)) ** 0.5),
             "despertares": avg("despertares"),
@@ -623,13 +617,15 @@ def naps_summary(conn, d, days=30):
     return {"dias": days, "n": len(xs), "media_min": round(sum(x["minutos"] for x in xs) / len(xs)) if xs else None}
 
 
-def sleep_week(conn, d):
-    """Los 7 días hasta d (para las gráficas pequeñas de las fichas): despertares largos de cada noche y minutos de siesta."""
+def sleep_avg7(conn, d):
+    """Tu semana: media de las 7 noches anteriores a d (sin contarla), para comparar la noche con lo tuyo. None con menos de 3."""
     from .core import shift
-    out = []
-    for i in range(6, -1, -1):
-        x = shift(d, -i)
-        n = sleep_night(conn, x)
-        out.append({"fecha": x, "despertares": n.get("despertares_largos") if n else None,
-                    "siesta_min": sum(y["minutos"] for y in naps(conn, x))})
-    return out
+    ns = [n for n in (sleep_night(conn, shift(d, -i)) for i in range(1, 8)) if n]
+    if len(ns) < 3:
+        return None
+    def m(k):
+        v = [x for x in (k(n) for n in ns) if x is not None]
+        return round(sum(v) / len(v), 1) if v else None
+    bed = lambda n: (lambda v: v + 1440 if v < 720 else v)(int(n["inicio"][:2]) * 60 + int(n["inicio"][3:]))
+    return {"noches": len(ns), "inicio_min": m(bed), "dormido_min": m(lambda n: n["dormido_min"]), "deep": m(lambda n: n["fases_min"].get("deep")),
+            "rem": m(lambda n: n["fases_min"].get("rem")), "despertares": m(lambda n: n.get("despertares_largos")), "fc": m(lambda n: (n["fc"] or {}).get("media"))}
