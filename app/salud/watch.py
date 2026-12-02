@@ -290,20 +290,34 @@ def workout_hr(conn, wid):
         return None
     a = datetime.fromisoformat("%sT%s:00" % (w["date"], w["start_time"][:5]))
     b = a + timedelta(minutes=w["duration_min"] or 60)
+    nota = None
     for g in detected(conn, w["date"]):  # Hevy manda: solo se ajusta a la sesión del reloj si es de este entreno (no si abarca dos)
-        if g["workout_id"] == wid:
-            ga, gb = datetime.fromisoformat("%sT%s:00" % (w["date"], g["inicio"])), datetime.fromisoformat("%sT%s:00" % (w["date"], g["fin"]))
-            if _mins(max(a, ga), min(b, gb)) >= 0.7 * _mins(ga, gb):
-                a, b = min(a, ga), max(b, gb)
-            elif g["como"] == "elegido" and _mins(max(a, ga), min(b, gb)) <= 0:
-                a, b = ga, gb  # unido a mano y sin coincidir en la hora: la hora buena es la del reloj (p. ej. empezaste tarde en Hevy)
+        if g["workout_id"] != wid:
+            continue
+        rel = [x for x in g["sesiones"] if x["app"] != "Hevy" and x["fin"]]  # solo las del reloj (la copia de Hevy no cuenta)
+        if not rel:
+            continue
+        ga = datetime.fromisoformat("%sT%s:00" % (w["date"], min(x["inicio"] for x in rel)))
+        gb = datetime.fromisoformat("%sT%s:00" % (w["date"], max(x["fin"] for x in rel)))
+        if g["como"] == "elegido" and _mins(max(a, ga), min(b, gb)) <= 0:
+            a, b = ga, gb  # unido a mano y sin coincidir en la hora: la hora buena es la del reloj (p. ej. empezaste tarde en Hevy)
+            continue
+        # Hevy manda (empieza y acaba cuando marcas las series); del reloj solo se aprovecha si arrancó un poco antes
+        # (hasta 10 min: calentamiento antes de abrir Hevy). Si el reloj se paró tarde, lo de después no cuenta.
+        if timedelta(0) < a - ga <= timedelta(minutes=10):
+            a = ga
+        if (gb - b) >= timedelta(minutes=3):
+            nota = {"quien": "reloj", "min": round(_mins(b, gb))}
     ag = None
     if w["activity_id"]:
         r = conn.execute("SELECT kcal_net FROM activities WHERE id=? AND deleted_at IS NULL", (w["activity_id"],)).fetchone()
         ag = r["kcal_net"] if r else None
     sets = conn.execute("SELECT COUNT(*) FROM workout_sets s JOIN workout_exercises e ON e.id=s.exercise_id WHERE e.workout_id=? "
                         "AND s.type<>'calentamiento'", (wid,)).fetchone()[0]
-    return window_hr(conn, a, b, ag, sets)
+    out = window_hr(conn, a, b, ag, sets)
+    if out is not None and nota:
+        out["recorte"] = nota
+    return out
 
 
 def day_hr(conn, d):

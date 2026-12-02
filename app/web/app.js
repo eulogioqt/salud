@@ -2451,13 +2451,13 @@ function foodEditor(f, opt = {}) {
     srcSeg.replaceChildren(...[
       h("div", { class: "seg full src-seg" }, [["etiqueta", "Etiqueta", lbl], ["estimacion", "Estimación", !lbl]].map(([k, l, on]) =>
         h("button", { type: "button", class: on ? "on" : "", onclick: () => !on && setSrc(k === "etiqueta" && offCode ? "off" : k) }, l))),
-      lbl && offCode ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Open Food Facts · código de barras"), h("b", { class: "num" }, offCode)),
+      lbl && offCode ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, srcSel.value === "off" ? "Open Food Facts · código de barras" : "Código de barras · valores tuyos"), h("b", { class: "num" }, offCode)),
         h("button", { type: "button", class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(offCode); toast("Código copiado"); } catch (_) { toast(offCode); } } }, "Copiar"))
         : null].filter(Boolean));
   };
   srcSel.addEventListener("change", drawSrc); drawSrc();
   const status = { get value() { return srcSel.value === "estimacion" ? "estimacion" : "etiqueta"; }, set value(_) {} };
-  const sourceText = () => ({ etiqueta: /^cat[aá]logo/i.test(src0) ? src0 : "Etiqueta", off: "Open Food Facts" + (offCode ? " · " + offCode : ""), estimacion: /^(etiqueta|open food facts)/i.test(src0) || !src0 ? "Estimación" : src0 })[srcSel.value];
+  const sourceText = () => ({ etiqueta: /^cat[aá]logo/i.test(src0) ? src0 : "Etiqueta" + (offCode ? " · " + offCode : ""), off: "Open Food Facts" + (offCode ? " · " + offCode : ""), estimacion: /^(etiqueta|open food facts)/i.test(src0) || !src0 ? "Estimación" : src0 })[srcSel.value];
   // Descripción interna: solo en la ficha del producto (no al añadirlo al día); sirve para encontrarlo al buscar
   const notes = h("textarea", { class: "input", rows: 2, placeholder: "Aspecto, envase, dónde se compra…" }, f.notes || "");
   const dirtyF = () => { if (typeof sh !== "undefined" && sh && sh.markDirty) sh.markDirty(); };
@@ -2908,11 +2908,54 @@ function bodyTiles(b, ref, withWeight) {
     const v = bodyVal(b, k), rv = ref ? bodyVal(ref, k) : null, d = v != null && rv != null ? v - rv : null;
     const why = k === "muscle_kg" && b.muscle_kg == null && v != null ? "Calculada como Xiaomi: peso − grasa − hueso"
       : k === "visceral_fat" && v == null ? "Necesita la impedancia de la báscula: llegará cuando la app la lea directamente" : null;
-    return tip(h("div", { class: "btile" }, h("span", null, l),
+    return tip(h("div", { class: "btile" + (k !== "weight_kg" ? " tap" : ""), onclick: k !== "weight_kg" ? () => bodyMetricSheet(k, b, d) : null }, h("span", null, l),
       v == null ? h("b", { class: "num none" }, "—") : h("b", { class: "num" }, fmt(v, nd), u ? h("small", null, " " + u) : null,
         k === "fat_pct" && b.fat_kg != null ? h("small", { class: "sec" }, " · " + fmt(b.fat_kg, 1) + " kg") : null),
       d != null ? h("em", { class: "num" }, signed(d, nd) + " en ~1 mes") : null), why);
   });
+}
+// Ficha de cada dato de la báscula (como las del sueño): tu valor sobre una escala con fuente, qué es y qué lo mueve.
+// Rangos: IMC de la OMS; grasa por edad y sexo de Gallagher et al. (2000); visceral y agua, los de Tanita (quien creó esas escalas).
+const GALLAGHER = { H: [[39, 8, 20, 25], [59, 11, 22, 28], [200, 13, 25, 30]], M: [[39, 21, 33, 39], [59, 23, 34, 40], [200, 24, 36, 42]] };
+function bodyScale(k, P) {
+  const sx = P.sexo === "M" ? "M" : "H", age = P.edad || 30;
+  if (k === "bmi") return { R: [[0, 18.49], [18.5, 24.99], [25, 29.99], [30, 99]], L: [["low", "Bajo", "menos de 18,5"], ["ok", "Normal", "18,5–25"], ["mid", "Sobrepeso", "25–30"], ["low", "Obesidad", "30 o más"]],
+    src: "Organización Mundial de la Salud (OMS), clasificación del IMC en adultos." };
+  if (k === "fat_pct") { const [, a, b, c] = GALLAGHER[sx].find((r) => age <= r[0]);
+    return { R: [[0, a - 0.01], [a, b - 0.01], [b, c - 0.01], [c, 99]], L: [["mid", "Baja", `menos de ${a} %`], ["ok", "Saludable", `${a}–${b} %`], ["mid", "Alta", `${b}–${c} %`], ["low", "Muy alta", `${c} % o más`]],
+      who: `${sx === "M" ? "mujeres" : "hombres"} de ${age < 40 ? "20 a 39" : age < 60 ? "40 a 59" : "60 a 79"} años`,
+      src: "Gallagher et al., «Healthy percentage body fat ranges», American Journal of Clinical Nutrition, 2000." }; }
+  if (k === "visceral_fat") return { R: [[0, 12], [13, 59]], L: [["ok", "Saludable", "1–12"], ["low", "Alta", "13 o más"]],
+    src: "Tanita, «Visceral fat rating» (escala de 1 a 59 que usan la mayoría de básculas)." };
+  if (k === "water_pct") { const [a, b] = sx === "M" ? [45, 60] : [50, 65];
+    return { R: [[0, a - 0.01], [a, b], [b + 0.01, 99]], L: [["mid", "Baja", `menos de ${a} %`], ["ok", "Normal", `${a}–${b} %`], ["mid", "Alta", `más de ${b} %`]],
+      who: sx === "M" ? "mujeres" : "hombres", src: "Tanita, rangos de agua corporal en adultos." }; }
+  return null;
+}
+const BODY_TXT = {
+  bmi: ["Peso entre la altura al cuadrado. No distingue músculo de grasa: con mucho músculo sale alto sin que sobre grasa, así que mírala junto a la grasa.", "Baja o sube con el peso; nada más."],
+  fat_pct: ["Qué parte de tu peso es grasa. La báscula la estima con una corriente muy débil (bioimpedancia), así que depende del agua: compárala siempre en las mismas condiciones (en ayunas, antes de entrenar).", "Baja con déficit calórico y fuerza; sube con superávit. Deshidratado sale más alta de lo que es."],
+  visceral_fat: ["La grasa de dentro del abdomen, alrededor de los órganos. Es la que más se relaciona con el riesgo cardiovascular y metabólico.", "Es de la primera que se va al perder grasa; el alcohol y el sedentarismo la suben."],
+  water_pct: ["Qué parte de tu peso es agua. Varía bastante de un día a otro (lo que bebes, la sal, los hidratos, el entreno).", "Más músculo suele traer más agua; más grasa, menos porcentaje."],
+  muscle_kg: ["Todo lo que no es grasa ni hueso (músculo y el agua que lleva). La báscula la estima: no hay un rango de referencia fiable, lo útil es su tendencia.", "Sube con entreno de fuerza y proteína suficiente; en un déficit grande puede bajar."],
+  lean_kg: ["Tu peso sin la grasa. No hay un rango de referencia fiable: lo útil es su tendencia.", "Sube con entreno de fuerza; en un déficit grande puede bajar."],
+  bone_kg: ["Minerales del hueso, estimados por la báscula a partir de tu peso y masa magra. Casi no cambia: no sirve para seguir nada.", null],
+};
+async function bodyMetricSheet(k, b, d) {
+  const row = BODY_ALL.find((r) => r[0] === k) || [k, k, "", 1], [, name, u, nd] = row, v = bodyVal(b, k);
+  let P = {};
+  try { const st = (await api("GET", "/api/settings")).settings || {}; P = { sexo: st.sexo, edad: st.fecha_nacimiento ? Math.floor((Date.now() - new Date(st.fecha_nacimiento)) / 31557600000) : null }; } catch (_) { }
+  const sc = bodyScale(k, P), i = sc && v != null ? sc.R.findIndex(([a, z]) => v <= z) : -1, lv = sc && i >= 0 ? sc.L[i] : null;
+  const txt = BODY_TXT[k] || [];
+  sheet(name + (u === "%" && k !== "water_pct" && k !== "fat_pct" ? " (%)" : ""), [
+    h("div", { class: "slm-hero" }, h("b", { class: "num" }, v == null ? "—" : fmt(v, nd) + (u ? " " + u : "")), lv ? h("span", { class: "slb " + lv[0] }, lv[1]) : null,
+      d != null ? h("span", { class: "faint num" }, signed(d, nd) + " en ~1 mes") : null),
+    sc ? h("div", { class: "hrb-st" }, "Rangos" + (sc.who ? " · " + sc.who : "")) : null,
+    sc ? lvBlock(sc.L, lv && lv[1], lvPos(sc.R, v), fmt(v, nd) + (u === "%" ? " %" : "")) : null,
+    txt[0] ? h("p", { class: "slm-p" }, txt[0]) : null,
+    txt[1] ? h("p", { class: "slm-p faint" }, txt[1]) : null,
+    sc ? h("p", { class: "slm-src" }, "Fuente: " + sc.src) : null,
+    h("p", { class: "slm-src" }, dateLabel(b.date, { weekday: "short", day: "numeric", month: "short" }) + (b.time ? " · " + b.time : ""))], null, { key: "slm" });
 }
 // Todos los datos de una medición de la báscula
 const BODY_ALL = [["weight_kg", "Peso", "kg", 2], ["bmi", "IMC", "", 1], ["fat_pct", "Grasa", "%", 1], ["fat_kg", "Grasa", "kg", 1], ["muscle_kg", "Masa muscular", "kg", 1],
@@ -4311,8 +4354,9 @@ function napSheet(x, n, sum) {
   const awake = n && n.fin ? mm(x.inicio) - mm(n.fin) : null;  // cuánto llevabas despierto desde que te levantaste
   const kv = (l, v, b) => h("div", { class: "nap-kv" }, h("span", null, l), h("b", { class: "num" }, v), b || h("span"));
   sheet("Siesta", [
-    h("div", { class: "slm-hero" }, h("b", { class: "num" }, x.minutos < 60 ? x.minutos + " min" : hmDur(x.minutos)), h("span", { class: "slb " + lv[0] }, lv[1]), h("span", { class: "faint" }, `${x.inicio}–${x.fin}`)),
+    h("div", { class: "slm-hero" }, h("b", { class: "num" }, x.minutos < 60 ? x.minutos + " min" : hmDur(x.minutos)), h("span", { class: "slb " + lv[0] }, lv[1])),
     h("div", { class: "nap-kvs" },
+      kv("Hora", `${x.inicio}–${x.fin}`),
       f ? ["deep", "light", "rem"].filter((k) => f[k]).map((k) => kv({ deep: "Profundo", light: "Ligero", rem: "REM" }[k], `${f[k]} min`, h("small", { class: "faint num" }, Math.round(100 * f[k] / tot) + " %"))) : null,
       f && f.awake ? kv("Despierto", `${f.awake} min`) : null,
       x.fc ? kv("Pulsaciones", `${x.fc} lpm`) : null,

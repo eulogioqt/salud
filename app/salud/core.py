@@ -2213,6 +2213,12 @@ def ingest_metrics(conn, payload, off=()):
         if METRIC_GROUP.get(kind) in off:
             continue
         n = 0
+        # Con «resolución completa» llegan varias muestras del mismo registro (mismo id): cada una con su hora
+        ids = {}
+        for r in recs:
+            i_ = (r.get("metadata") or {}).get("id")
+            if i_:
+                ids[i_] = ids.get(i_, 0) + 1
         for r in recs:
             t0 = r.get("time") or r.get("start_time") or r.get("session_start_time")
             if not t0 and r.get("session_end_time") and isinstance(r.get("duration_seconds"), (int, float)):
@@ -2238,7 +2244,8 @@ def ingest_metrics(conn, payload, off=()):
             extra = {x: y for x, y in r.items() if x not in ("time", "start_time", "end_time", "metadata", "avg", "min", "max", "origin") + fields}
             extra = {x: y for x, y in extra.items() if not (isinstance(y, (int, float)) and y == val)}
             sa = a.strftime("%Y-%m-%dT%H:%M:%S")
-            key = "%s|%s" % (kind, meta.get("id") or "%s|%s" % (sa, org))
+            mid = meta.get("id")
+            key = "%s|%s" % (kind, ("%s|%s" % (mid, sa) if ids.get(mid, 0) > 1 else mid) if mid else "%s|%s" % (sa, org))
             conn.execute("INSERT INTO metric_samples(key, kind, start, end, value, vmin, vmax, origin, data, received_at) VALUES(?,?,?,?,?,?,?,?,?,?) "
                          "ON CONFLICT(key) DO UPDATE SET start=excluded.start, end=excluded.end, value=excluded.value, vmin=excluded.vmin, "
                          "vmax=excluded.vmax, data=excluded.data, received_at=excluded.received_at",

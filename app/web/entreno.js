@@ -1620,6 +1620,7 @@ function wkHrBlock(w, hr) {
     h("div", { class: "hrb-h" }, h("b", null, "Pulsaciones"), h("span", { class: "faint" }, `${hr.inicio}–${hr.fin} · reloj`)),
     h("div", { class: "hr3" }, ...[["Media", hr.media], ["Máx.", hr.max], ["Mín.", hr.min]].map(([l, v]) => h("div", null, h("span", null, l), h("b", { class: "num" }, String(v), h("small", null, " lpm"))))),
     svg,
+    hr.recorte ? h("div", { class: "hrleg" }, h("span", { class: "faint" }, `El reloj siguió ${hr.recorte.min} min después de terminar en Hevy: ese rato no cuenta.`)) : null,
     pk.length ? h("div", { class: "hrleg" }, h("span", { class: "faint" }, h("i", { class: "pkd" }), `${pk.length} esfuerzos` + (hr.series_trabajo ? ` · ${hr.series_trabajo} series` : ""))) : null,
     h("div", { class: "hrb-st" }, "Zonas"),
     h("div", { class: "hrz" }, ...hr.zonas.slice().reverse().map((z) => h("div", { class: "hrz-r" },

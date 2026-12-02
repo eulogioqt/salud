@@ -3357,3 +3357,9 @@ button.slph { grid-template-columns: 12px 1fr auto 40px 76px; } .slrows .slr { g
 .unir-l { display: grid; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-top: 4px; }
 .unir-r { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 0; background: var(--surface); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .unir-r + .unir-r { border-top: 1px solid var(--line); } .unir-r .grow { display: grid; gap: 2px; } .unir-r small { color: var(--muted); font-size: 12.5px; } .unir-r svg { width: 16px; height: 16px; color: var(--faint); }
+.btile.tap { cursor: pointer; } .btile.tap:active { filter: brightness(.96); }
+/* Siesta: las tres columnas (dato, valor, detalle) alineadas en todas las filas */
+.nap-kvs { grid-template-columns: 1fr auto auto; column-gap: 10px; }
+.nap-kv { grid-column: 1 / -1; grid-template-columns: subgrid; }
+.nap-kv > b { justify-self: end; }
+.nap-kv > :nth-child(3) { justify-self: start; }

@@ -1000,6 +1000,23 @@ class TestRelojEntrenosYSueno(Base):
         self.assertEqual([(x["inicio"], x["fin"]) for x in n2["siestas"]], [("14:30", "18:30")])
         self.assertEqual(W.naps(self.conn, "2026-12-01"), [])  # no pasa al día siguiente
 
+    def test_reloj_parado_tarde_y_pulso_completo(self):
+        from salud import watch as W
+        d = "2026-12-02"
+        # Hevy 20:03–21:31 y el reloj parado tarde (21:59): cuenta lo de Hevy y se avisa de lo que sobra
+        self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "20:03", 88, "Pecho"))
+        wid = self.conn.execute("SELECT id FROM workouts WHERE title='Pecho'").fetchone()[0]
+        core.ingest_health(self.conn, {
+            "exercise": [{"type": "70", "start_time": d + "T20:03:36+01:00", "end_time": d + "T21:59:08+01:00", "metadata": {"id": "z", "data_origin": "com.huami.watch.hmwatchmanager"}},
+                         {"type": "70", "title": "Pecho", "start_time": d + "T20:03:55+01:00", "end_time": d + "T21:31:56+01:00", "metadata": {"id": "h", "data_origin": "com.hevy"}}],
+            "heart_rate": [{"time": d + "T%02d:%02d:00+01:00" % divmod(20 * 60 + m, 60), "bpm": 130, "metadata": {"id": "f%d" % m}} for m in range(120)]}, "movil")
+        x = W.workout_hr(self.conn, wid)
+        self.assertEqual((x["inicio"], x["fin"]), ("20:03", "21:31"))
+        self.assertEqual(x["recorte"], {"quien": "reloj", "min": 28})
+        # Resolución completa: varias muestras del mismo registro (mismo id) se guardan todas
+        core.ingest_health(self.conn, {"heart_rate": [{"time": d + "T23:00:%02d+01:00" % s_, "bpm": 90 + s_, "metadata": {"id": "r1"}} for s_ in (0, 15, 30, 45)]}, "movil")
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM metric_samples WHERE kind='fc' AND start LIKE ?", (d + "T23:00%",)).fetchone()[0], 4)
+
     def test_dos_entrenos_seguidos(self):
         from salud import watch as W
         d = "2026-11-18"
