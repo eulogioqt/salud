@@ -59,6 +59,9 @@ def _groups(conn, d):
     return groups
 
 
+CARDIO = {"carrera", "bici", "natación"}
+
+
 def detected(conn, d):
     """Entrenos detectados de un día, cada uno con su estado: asociada (a un entreno), importada, descartada o pendiente."""
     from .core import _date
@@ -70,7 +73,16 @@ def detected(conn, d):
     imported = {int(it["status"].split(":")[1]) for g in _groups(conn, d) for it in g["items"] if (it["status"] or "").startswith("importada:")}
     spare = [("w", w["id"]) for w in wos if not w["start_time"] and w["id"] not in linked] + [("a", a) for a in acts if a not in imported]
     out = []
-    for g in _groups(conn, d):
+    gs = _groups(conn, d)
+    # Entrenos de Hevy que ya tienen su sesión del reloj (unida a mano o solapada): esos no se unen a otra «por cercanía»
+    taken = set(linked)
+    for g in gs:
+        for w in wos:
+            if w["start_time"]:
+                ws = datetime.fromisoformat("%sT%s:00" % (d, w["start_time"][:5]))
+                if _mins(max(ws, g["a"]), min(ws + timedelta(minutes=w["duration_min"] or 60), g["b"])) > 0:
+                    taken.add(w["id"])
+    for g in gs:
         its = g["items"]
         st = next((i["status"] for i in its if i["status"]), None)
         wid = next((i["workout_id"] for i in its if i["workout_id"]), None)
@@ -89,7 +101,10 @@ def detected(conn, d):
                     ws = datetime.fromisoformat("%sT%s:00" % (d, w["start_time"][:5]))
                     we = ws + timedelta(minutes=w["duration_min"] or 60)
                     o = _mins(max(ws, g["a"]), min(we, g["b"]))
-                    near = ws <= g["b"] + timedelta(minutes=30) and we >= g["a"] - timedelta(minutes=30)
+                    # Sin solaparse, solo se une si está a menos de 30 min, ese entreno aún no tiene sesión y no es cardio
+                    # (una carrera justo después de la pesa es otro entreno: te lo pregunta)
+                    near = (ws <= g["b"] + timedelta(minutes=30) and we >= g["a"] - timedelta(minutes=30) and w["id"] not in taken
+                            and not any(i["tipo"] in CARDIO for i in its))
                     if (o > 0 or near) and (best is None or o > best[0]):
                         best = (o, w)
             if best:
@@ -522,12 +537,14 @@ def sleep_range(conn, days=30):
         n = sleep_night(conn, d)
         if n:
             out.append({"fecha": d, "dormido_min": n["dormido_min"], "puntos": n["puntos"], "inicio": n["inicio"], "fin": n["fin"],
-                        "hrv": (n["hrv"] or {}).get("media"), "fc": (n["fc"] or {}).get("media"), "fases_min": n["fases_min"]})
+                        "despertares": n.get("despertares_largos"), "hrv": (n["hrv"] or {}).get("media"), "fc": (n["fc"] or {}).get("media"), "fases_min": n["fases_min"]})
     if not out:
         return {"noches": [], "resumen": None}
     bed = [int(x["inicio"][:2]) * 60 + int(x["inicio"][3:]) for x in out]
     bed = [b + 1440 if b < 720 else b for b in bed]
     mb = sum(bed) / len(bed)
+    up = [int(x["fin"][:2]) * 60 + int(x["fin"][3:]) for x in out]
+    mu = sum(up) / len(up)
     rhr = [r[0] for r in conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND start>=?", (shift(t, -days),))]
     avg = lambda k: (lambda v: round(sum(v) / len(v), 1) if v else None)([x[k] for x in out if x.get(k) is not None])
     wk = [x for x in out if datetime.fromisoformat(x["fecha"]).weekday() < 5]
@@ -535,6 +552,8 @@ def sleep_range(conn, days=30):
     from .core import get_setting
     return {"noches": out, "resumen": {"media_min": round(avg("dormido_min")), "puntos": round(avg("puntos")), "noches": len(out),
             "hora_media": "%02d:%02d" % (int(mb // 60) % 24, int(mb % 60)), "desvio_min": round((sum((b - mb) ** 2 for b in bed) / len(bed)) ** 0.5),
+            "levanta_media": "%02d:%02d" % (int(mu // 60) % 24, int(mu % 60)), "levanta_desvio_min": round((sum((u - mu) ** 2 for u in up) / len(up)) ** 0.5),
+            "despertares": avg("despertares"),
             "hrv": avg("hrv"), "fc_dormido": avg("fc"), "fc_reposo": round(sum(rhr) / len(rhr)) if rhr else None,
             "entre_semana_min": round(sum(x["dormido_min"] for x in wk) / len(wk)) if wk else None, "finde_min": round(sum(x["dormido_min"] for x in we) / len(we)) if we else None,
             "objetivo_min": round(float(get_setting(conn, "sueno_objetivo_min") or 480))}}
@@ -602,3 +621,15 @@ def naps_summary(conn, d, days=30):
     from .core import shift
     xs = [x for i in range(days) for x in naps(conn, shift(d, -i))]
     return {"dias": days, "n": len(xs), "media_min": round(sum(x["minutos"] for x in xs) / len(xs)) if xs else None}
+
+
+def sleep_week(conn, d):
+    """Los 7 días hasta d (para las gráficas pequeñas de las fichas): despertares largos de cada noche y minutos de siesta."""
+    from .core import shift
+    out = []
+    for i in range(6, -1, -1):
+        x = shift(d, -i)
+        n = sleep_night(conn, x)
+        out.append({"fecha": x, "despertares": n.get("despertares_largos") if n else None,
+                    "siesta_min": sum(y["minutos"] for y in naps(conn, x))})
+    return out

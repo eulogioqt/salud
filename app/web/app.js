@@ -3241,10 +3241,22 @@ function sleepMore(r) {
         ...["deep", "rem", "light"].map((k) => h("i", { class: "hy " + k, style: { height: (100 * (x.fases_min[k] || 0) / mx) + "%" } }))))),
     h("div", { class: "slst-x faint" }, h("span", null, dateLabel(r.noches[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(last.fecha, { day: "numeric", month: "short" }))),
     h("div", { class: "p-leg slst-l" }, ...[["deep", "Profundo"], ["rem", "REM"], ["light", "Ligero"]].map(([k, l]) => h("span", null, h("i", { class: "hy " + k }), l)), h("span", null, h("i", { class: "slb-gl" }), "Objetivo")));
+  // Horario: a qué hora te duermes y te levantas cada noche (una barra de cada noche) y las medias
+  const mm = (t) => { const v = +t.slice(0, 2) * 60 + +t.slice(3, 5); return v < 720 ? v + 1440 : v; };
+  const ns = r.noches, t0 = Math.floor(Math.min(...ns.map((x) => mm(x.inicio))) / 60) * 60, t1 = Math.ceil(Math.max(...ns.map((x) => mm(x.fin))) / 60) * 60;
+  const yp = (t) => 100 * (mm(t) - t0) / Math.max(60, t1 - t0), hh = (v) => String(Math.floor(v / 60) % 24).padStart(2, "0") + ":00";
+  const reg = h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Horario"),
+    h("div", { class: "rgx-h" }, h("div", null, h("span", null, "Te duermes"), h("b", { class: "num" }, R.hora_media), h("small", { class: "faint num" }, `± ${R.desvio_min} min`)),
+      h("div", null, h("span", null, "Te levantas"), h("b", { class: "num" }, R.levanta_media), h("small", { class: "faint num" }, `± ${R.levanta_desvio_min} min`))),
+    h("div", { class: "rgx" }, h("div", { class: "rgx-y faint num" }, h("span", null, hh(t0)), h("span", null, hh(t1))),
+      h("div", { class: "rgx-c" }, h("i", { class: "rgx-m", style: { top: yp(R.hora_media) + "%" } }), h("i", { class: "rgx-m", style: { top: yp(R.levanta_media) + "%" } }),
+        ...ns.map((x) => h("button", { class: "rgx-b", title: `${dateLabel(x.fecha, { weekday: "short", day: "numeric" })} · ${x.inicio}–${x.fin}`, onclick: () => sleepSheet(x.fecha) },
+          h("i", { style: { top: yp(x.inicio) + "%", height: Math.max(2, yp(x.fin) - yp(x.inicio)) + "%" } }))))),
+    h("div", { class: "slst-x faint", style: { marginLeft: "40px" } }, h("span", null, dateLabel(ns[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(last.fecha, { day: "numeric", month: "short" }))));
   pgSheet("Sueño", [
     pgDays("cada noche con sus fases y lo de la noche", () => sleepSheet(last.fecha)),
-    chart,
-    h("div", { class: "kpis k3" }, kpi("Media", hmDur(R.media_min), `objetivo ${hmDur(R.objetivo_min)}`), kpi("Puntuación", String(R.puntos), "de media"), kpi("Te acuestas", R.hora_media, `± ${R.desvio_min} min`)),
+    chart, reg,
+    h("div", { class: "kpis k3" }, kpi("Media", hmDur(R.media_min), `objetivo ${hmDur(R.objetivo_min)}`), kpi("Puntuación", String(R.puntos), "de media"), kpi("Despertares", R.despertares != null ? fmt(R.despertares, 1) : "—", "de más de 5 min, por noche")),
     h("div", { class: "kpis k3" }, kpi("Entre semana", R.entre_semana_min ? hmDur(R.entre_semana_min) : "—", "por noche"), kpi("Fin de semana", R.finde_min ? hmDur(R.finde_min) : "—", "por noche"),
       kpi("Con objetivo", `${r.noches.filter((x) => x.dormido_min >= R.objetivo_min).length} de ${R.noches}`, "noches")),
     h("div", { class: "hrb-st" }, "Pulso"),
@@ -4248,6 +4260,7 @@ let SLEEP_SH = null;
 async function sleepSheet(date) {
   const sh = SLEEP_SH && SLEEP_SH.el.isConnected ? SLEEP_SH : (SLEEP_SH = sheet("Sueño", h("div", { class: "muted" }, "Cargando…"), null, { wide: true, key: "sleep" }));
   const r = await api("GET", "/api/sleep/" + date).catch(() => null);
+  SL_WEEK = (r && r.semana) || [];
   const n = r && r.noche;
   if (!n) { sh.set("Sueño", [navBar(date, (d2) => d2 <= todayISO() && sleepSheet(d2)), h("div", { class: "card empty flat" }, h("p", { class: "muted" }, "Sin datos de sueño de esa noche."))], null, { wide: true }); return; }
   const f = n.fases_min, tot = n.dormido_min || 1, pc = (k) => Math.round(100 * f[k] / tot);
@@ -4331,6 +4344,17 @@ const SLM = {
 };
 // Despertares: el resumen en tres cifras, la noche con cada despertar marcado en su sitio (los de más de 5 min, más altos)
 // y la lista con la hora y lo que duró (el reloj da minutos enteros)
+// Los 7 días hasta la noche abierta: barras pequeñas (despertares de cada noche o minutos de siesta) con el día marcado
+let SL_WEEK = [];
+function weekBars(key, title, fmtV) {
+  const W_ = SL_WEEK; if (W_.filter((x) => x[key] != null).length < 2 || !W_.some((x) => x[key])) return null;  // todo a cero: no aporta
+  const mx = Math.max(1, ...W_.map((x) => x[key] || 0));
+  return h("div", { class: "wkb" }, h("div", { class: "hrb-st" }, title),
+    h("div", { class: "wkb-c" }, W_.map((x, i) => h("div", { class: "wkb-d" + (i === W_.length - 1 ? " on" : "") },
+      h("small", { class: "num" }, x[key] ? fmtV(x[key]) : key === "despertares" && x[key] === 0 ? "0" : ""),
+      h("i", { style: { height: x[key] ? Math.max(4, 100 * x[key] / mx) + "%" : "2px" } }),
+      h("span", null, dateLabel(x.fecha, { weekday: "short" }).slice(0, 2))))));
+}
 function wakeList(n) {
   const L = n.despertares_lista || [];
   if (!L.length) return null;
@@ -4362,6 +4386,7 @@ function napSheet(x, n, sum) {
       x.fc ? kv("Pulsaciones", `${x.fc} lpm`) : null,
       awake != null && awake > 0 ? kv("Despierto antes", hmDur(awake).replace(/^0 h /, ""), h("small", { class: "faint" }, `desde las ${n.fin}`)) : null,
       sum && sum.n ? kv(`Siestas en ${sum.dias} días`, String(sum.n), h("small", { class: "faint num" }, `media ${sum.media_min} min`)) : null),
+    weekBars("siesta_min", "Siestas · últimos 7 días", (v) => v + " min"),
     h("div", { class: "hrb-st" }, "Lo recomendado"),
     lvBlock([["ok", "Corta", "hasta 30 min"], ["mid", "Larga", "30–90 min"], ["low", "Muy larga", "más de 90"]], lv[1], lvPos([[0, 30], [31, 90], [91, 999]], x.minutos), x.minutos + " min"),
     h("p", { class: "slm-p" }, lv[1] === "Corta" ? "Corta: despejas sin quedarte aturdido." : lv[1] === "Larga" ? "Larga: entras en sueño profundo y al despertar cuesta más." : "Muy larga: puede quitarte sueño por la noche."),
@@ -4395,6 +4420,7 @@ function slmSheet(k, n) {
   sheet(d.name, [
     h("div", { class: "slm-hero" }, h("b", { class: "num" }, v == null ? "—" : d.fmt(v)), lvl ? h("span", { class: "slb " + lvl[2] }, lvl[3]) : null, d.rel && rel != null ? h("span", { class: "faint" }, `${rel > 0 ? "+" : ""}${rel} % frente a tu media`) : null),
     k === "despertares" ? wakeList(n) : null,
+    k === "despertares" ? weekBars("despertares", "Últimos 7 días · de más de 5 min", (v) => String(v)) : null,
     d.lv ? (() => { const lvv = slmLv(d, n, v);
       return lvBlock(d.lv.map(([a, b, c, l, t], i) => [c, l, (d.sh || [])[i] || t]), lvl && lvl[3], lvPos(d.lv.map(([a, b]) => [a, b]), lvv),
         d.rel ? `${lvv > 0 ? "+" : ""}${lvv} %` : k === "despertares" ? `${lvv} de más de 5 min` : d.fmt(v)); })() : null,

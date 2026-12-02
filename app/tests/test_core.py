@@ -1013,6 +1013,12 @@ class TestRelojEntrenosYSueno(Base):
         x = W.workout_hr(self.conn, wid)
         self.assertEqual((x["inicio"], x["fin"]), ("20:03", "21:31"))
         self.assertEqual(x["recorte"], {"quien": "reloj", "min": 28})
+        # Una carrera solo en el reloj justo después (22:05): es otro entreno, no se une sola al de Hevy
+        core.ingest_health(self.conn, {"exercise": [{"type": "56", "start_time": d + "T22:05:00+01:00", "end_time": d + "T22:40:00+01:00",
+                                                     "metadata": {"id": "run", "data_origin": "com.huami.watch.hmwatchmanager"}}]}, "movil")
+        g = [x for x in W.detected(self.conn, d) if x["inicio"] == "22:05"][0]
+        self.assertEqual((g["estado"], g["workout_id"]), ("pendiente", None))
+        self.assertEqual(W.workout_hr(self.conn, wid)["fin"], "21:31")
         # Resolución completa: varias muestras del mismo registro (mismo id) se guardan todas
         core.ingest_health(self.conn, {"heart_rate": [{"time": d + "T23:00:%02d+01:00" % s_, "bpm": 90 + s_, "metadata": {"id": "r1"}} for s_ in (0, 15, 30, 45)]}, "movil")
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM metric_samples WHERE kind='fc' AND start LIKE ?", (d + "T23:00%",)).fetchone()[0], 4)
