@@ -2908,7 +2908,7 @@ function bodyTiles(b, ref, withWeight) {
     const v = bodyVal(b, k), rv = ref ? bodyVal(ref, k) : null, d = v != null && rv != null ? v - rv : null;
     const why = k === "muscle_kg" && b.muscle_kg == null && v != null ? "Calculada como Xiaomi: peso − grasa − hueso"
       : k === "visceral_fat" && v == null ? "Necesita la impedancia de la báscula: llegará cuando la app la lea directamente" : null;
-    return tip(h("div", { class: "btile" + (k !== "weight_kg" ? " tap" : ""), onclick: k !== "weight_kg" ? () => bodyMetricSheet(k, b, d) : null }, h("span", null, l),
+    return tip(h("div", { class: "btile tap", onclick: () => bodyMetricSheet(k, b, d) }, h("span", null, l),
       v == null ? h("b", { class: "num none" }, "—") : h("b", { class: "num" }, fmt(v, nd), u ? h("small", null, " " + u) : null,
         k === "fat_pct" && b.fat_kg != null ? h("small", { class: "sec" }, " · " + fmt(b.fat_kg, 1) + " kg") : null),
       d != null ? h("em", { class: "num" }, signed(d, nd) + " en ~1 mes") : null), why);
@@ -2919,6 +2919,9 @@ function bodyTiles(b, ref, withWeight) {
 const GALLAGHER = { H: [[39, 8, 20, 25], [59, 11, 22, 28], [200, 13, 25, 30]], M: [[39, 21, 33, 39], [59, 23, 34, 40], [200, 24, 36, 42]] };
 function bodyScale(k, P) {
   const sx = P.sexo === "M" ? "M" : "H", age = P.edad || 30;
+  if (k === "weight_kg" && P.altura) { const m2 = (P.altura / 100) ** 2, kg = (x) => Math.round(x * m2 * 10) / 10, f = (x) => fmt(kg(x), 0);
+    return { R: [[0, kg(18.5) - 0.01], [kg(18.5), kg(25) - 0.01], [kg(25), kg(30) - 0.01], [kg(30), 999]], L: [["low", "Bajo", `< ${f(18.5)} kg`], ["ok", "Normal", `${f(18.5)}–${f(25)} kg`], ["mid", "Sobrepeso", `${f(25)}–${f(30)} kg`], ["low", "Obesidad", `≥ ${f(30)} kg`]],
+      who: `para tu altura (${fmt(P.altura / 100, 2)} m)`, src: "Organización Mundial de la Salud (OMS): el IMC de cada tramo pasado a kilos con tu altura." }; }
   if (k === "bmi") return { R: [[0, 18.49], [18.5, 24.99], [25, 29.99], [30, 99]], L: [["low", "Bajo", "menos de 18,5"], ["ok", "Normal", "18,5–25"], ["mid", "Sobrepeso", "25–30"], ["low", "Obesidad", "30 o más"]],
     src: "Organización Mundial de la Salud (OMS), clasificación del IMC en adultos." };
   if (k === "fat_pct") { const [, a, b, c] = GALLAGHER[sx].find((r) => age <= r[0]);
@@ -2933,6 +2936,7 @@ function bodyScale(k, P) {
   return null;
 }
 const BODY_TXT = {
+  weight_kg: ["Los tramos del IMC pasados a kilos con tu altura. Como el IMC, no distingue músculo de grasa: con mucho músculo puedes salir en «Sobrepeso» sin que te sobre grasa; mírala junto a la grasa.", "Para ver cómo va de verdad, mejor la media de 7 días que un pesaje suelto: el peso de un día sube y baja con el agua, la sal y lo que comiste."],
   bmi: ["Peso entre la altura al cuadrado. No distingue músculo de grasa: con mucho músculo sale alto sin que sobre grasa, así que mírala junto a la grasa.", "Baja o sube con el peso; nada más."],
   fat_pct: ["Qué parte de tu peso es grasa. La báscula la estima con una corriente muy débil (bioimpedancia), así que depende del agua: compárala siempre en las mismas condiciones (en ayunas, antes de entrenar).", "Baja con déficit calórico y fuerza; sube con superávit. Deshidratado sale más alta de lo que es."],
   visceral_fat: ["La grasa de dentro del abdomen, alrededor de los órganos. Es la que más se relaciona con el riesgo cardiovascular y metabólico.", "Es de la primera que se va al perder grasa; el alcohol y el sedentarismo la suben."],
@@ -2944,7 +2948,7 @@ const BODY_TXT = {
 async function bodyMetricSheet(k, b, d) {
   const row = BODY_ALL.find((r) => r[0] === k) || [k, k, "", 1], [, name, u, nd] = row, v = bodyVal(b, k);
   let P = {};
-  try { const st = (await api("GET", "/api/settings")).settings || {}; P = { sexo: st.sexo, edad: st.fecha_nacimiento ? Math.floor((Date.now() - new Date(st.fecha_nacimiento)) / 31557600000) : null }; } catch (_) { }
+  try { const st = (await api("GET", "/api/settings")).settings || {}; P = { sexo: st.sexo, altura: parseFloat(st.altura_cm) || null, edad: st.fecha_nacimiento ? Math.floor((Date.now() - new Date(st.fecha_nacimiento)) / 31557600000) : null }; } catch (_) { }
   const sc = bodyScale(k, P), i = sc && v != null ? sc.R.findIndex(([a, z]) => v <= z) : -1, lv = sc && i >= 0 ? sc.L[i] : null;
   const txt = BODY_TXT[k] || [];
   sheet(name + (u === "%" && k !== "water_pct" && k !== "fat_pct" ? " (%)" : ""), [
@@ -3085,21 +3089,27 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     card("👟", "#d6a23a", "Pasos", avgS ? fmt(avgS) : "—", "al día", steps.length ? `Objetivo cumplido ${steps.filter((d) => d.steps >= goal).length} de ${steps.length} días` : "sin datos", sparkBars(steps.map((d) => d.steps), "#d6a23a", goal), () => stepsMore(P.history, P.steps_goal)),
     card("🏋", "#4a73d9", "Entrenos", t.per_week != null ? fmt(t.per_week, 1) : "—", "/semana", t.minutes ? `${fmt(Math.floor(t.minutes / 60))} h ${fmt(t.minutes % 60)} min en ${per}` : "sin entrenos", sparkBars(weeks, "#4a73d9"), () => { location.hash = "#/training"; }),
     sup.length ? card("💊", "#8a6dd1", "Suplementos", fmt(supAvg), "% constancia", sup.length > 1 ? `${sup.length} suplementos` : supTop ? supTop.name : "", sparkBars(sup.map((x) => x.pct30), "#8a6dd1"), () => { const sp = suppStatsPanel(sup); if (sp) sp.classList.add("flat", "bare"); pgSheet("Suplementos", sp, (P2) => { const s2 = suppStatsPanel((P2.supplements || []).filter((x) => x.pct30 != null && !/p[ií]ldora/i.test(x.name || ""))); if (s2) s2.classList.add("flat", "bare"); return pgSheet("Suplementos", s2); }); }) : null);
-  // Con reloj: sueño y pulso (se añaden cuando hay datos)
-  api("GET", "/api/sleep?dias=" + (S.progDays || 30)).then((r) => {
-    if (!r.noches.length) return; const R = r.resumen;
-    grid.append(card("☾", "#6b5bd2", "Sueño", hmDur(R.media_min), "media", `Te acuestas ${R.hora_media} ± ${R.desvio_min} min`, sparkBars(r.noches.map((x) => x.dormido_min), "#8a86e6", R.objetivo_min), () => sleepMore(r)));
-    return api("GET", "/api/fc?dias=" + (S.progDays || 30));
-  }).then((f) => {
-    if (!f || !f.dias.length) return;
-    grid.append(card("♥", "#d9473f", "Pulsaciones", f.reposo_ultimo ?? "—", "lpm en reposo", f.reposo_media ? `Media del periodo: ${f.reposo_media}` : "", sparkLine(f.dias.map((x) => x.reposo), "#d9473f"), () => fcMore(f)));
-    return api("GET", "/api/recuperacion?dias=" + (S.progDays || 30));
-  }).then((r) => {
-    if (!r || !r.dias.length) return;
-    const u = r.ultimo, lv = u ? recLevel(u.puntos) : null;
-    grid.append(card("↻", "#1f9e8f", "Recuperación", u ? String(u.puntos) : "—", u ? "/ 100" : "", u ? h("span", null, h("span", { class: "slb " + lv[0] }, lv[1]), ` · media ${r.media}`) : `Faltan ${r.faltan || 1} noches con el reloj`,
-      sparkBars(r.dias.map((x) => x.puntos || 0), "#1f9e8f"), () => recMore(r)));
-  }).catch(() => {});
+  // Con reloj: sueño, pulso y recuperación. Se pintan al momento con lo último que se cargó para ese periodo (sin saltos);
+  // la primera vez, una tarjeta «cargando» en su sitio. Luego se piden de nuevo y solo se cambia la tarjeta si algo cambió.
+  const days = S.progDays || 30, C = (S.evoCache ||= {}), sk = () => h("div", { class: "evc sk", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
+  const mk = {
+    sleep: (r) => r && r.noches.length ? card("☾", "#6b5bd2", "Sueño", hmDur(r.resumen.media_min), "media", `Te duermes ${r.resumen.hora_media} ± ${r.resumen.desvio_min} min`, sparkBars(r.noches.map((x) => x.dormido_min), "#8a86e6", r.resumen.objetivo_min), () => sleepMore(r)) : null,
+    fc: (f) => f && f.dias.length ? card("♥", "#d9473f", "Pulsaciones", f.reposo_ultimo ?? "—", "lpm en reposo", f.reposo_media ? `Media del periodo: ${f.reposo_media}` : "", sparkLine(f.dias.map((x) => x.reposo), "#d9473f"), () => fcMore(f)) : null,
+    rec: (r) => { if (!r || !r.dias.length) return null; const u = r.ultimo, lv = u ? recLevel(u.puntos) : null;
+      return card("↻", "#1f9e8f", "Recuperación", u ? String(u.puntos) : "—", u ? "/ 100" : "", u ? h("span", null, h("span", { class: "slb " + lv[0] }, lv[1]), ` · media ${r.media}`) : `Faltan ${r.faltan || 1} noches con el reloj`,
+        sparkBars(r.dias.map((x) => x.puntos || 0), "#1f9e8f"), () => recMore(r)); },
+  };
+  const urls = { sleep: "/api/sleep?dias=", fc: "/api/fc?dias=", rec: "/api/recuperacion?dias=" };
+  for (const k of ["sleep", "fc", "rec"]) {
+    const key = k + days, had = key in C;
+    let el = (had ? mk[k](C[key]) : sk()) || document.createComment(k);  // sin datos: un hueco invisible que guarda su sitio
+    grid.append(el);
+    const put = (n) => { const x = n || document.createComment(k); if (el.isConnected) el.replaceWith(x); el = x; };
+    api("GET", urls[k] + days).then((v) => {
+      const same = had && JSON.stringify(C[key]) === JSON.stringify(v); C[key] = v;
+      if (!same) put(mk[k](v));
+    }).catch(() => { if (el.classList && el.classList.contains("sk")) put(null); });
+  }
   return grid;
 }
 function fcMore(f) {
@@ -3319,7 +3329,7 @@ function foodMore(P) {
         h("div", { class: "mbars" }, bar("k", "Energía", n.kcal, tg.kcal, " kcal"), bar("p", "Proteína", n.protein_g, tg.protein_g, " g"), bar("c", "Carbohidratos", n.carbs_g, tg.carbs_g, " g"), bar("g", "Grasas", n.fat_g, tg.fat_mid_g, " g"))); })(),
     h("div", { class: "card panel flat" }, h("h3", null, "Semanas"), weeksTable(P.weeks || [])),
     calPanel(P.calibration),
-    h("details", { class: "card panel flat pg-det" }, h("summary", null, "Todos los días"), daysTable(hist))]);
+    h("details", { class: "card panel flat pg-det" }, h("summary", null, "Todos los días"), daysTable(hist))], foodMore);
 }
 // Ficha «Más» de Evolución. Con `reopen`, lleva arriba su propio periodo (7 d · 30 d · 90 d · 1 año): al cambiarlo se recargan
 // los datos y se vuelve a pintar la misma ficha (también cambia el de la pestaña, que es el mismo)
