@@ -114,10 +114,34 @@ async function refresh() {
   else if (S.view === "entreno") {
     [S.training] = await Promise.all([api("GET", "/api/workouts?limit=5000"), loadBodyMeta()]);
   }
-  else if (S.view === "progreso") S.progress = await api("GET", `/api/progress?days=${S.progDays}&weeks=12`);
+  else if (S.view === "progreso") {
+    // Si algo cambió en la BD (rev distinta), lo guardado de todos los periodos ya no vale
+    const rv = (await api("GET", "/api/rev")).rev;
+    if (rv !== PROG.rev) { PROG.rev = rv; PROG.data = {}; PROG.wait = {}; S.evoCache = {}; }
+    S.progress = (await progLoad(S.progDays)).progress;
+  }
   const r = await api("GET", "/api/rev"); S.rev = r.rev;
   render();
+  if (S.view === "progreso") progPrefetch();
 }
+// Evolución: los cuatro periodos (7, 30, 90 días y 1 año) se guardan en memoria para que cambiar sea instantáneo.
+// Primero el que estás viendo; los otros, en segundo plano. Si cambias a uno que aún carga, espera a ese.
+// Caducan a los 5 min (al volver a Evolución se recargan) o en cuanto cambia algo en la BD.
+const PROG = { data: {}, wait: {}, rev: null, TTL: 5 * 60 * 1000 };
+function progLoad(days) {
+  const c = PROG.data[days];
+  if (c && Date.now() - c.t < PROG.TTL) return Promise.resolve(c);
+  if (PROG.wait[days]) return PROG.wait[days];
+  const opt = (u) => api("GET", u).catch(() => null);
+  const pr = Promise.all([api("GET", `/api/progress?days=${days}&weeks=12`), opt("/api/sleep?dias=" + days), opt("/api/fc?dias=" + days), opt("/api/recuperacion?dias=" + days)])
+    .then(([progress, sleep, fc, rec]) => {
+      const v = { t: Date.now(), progress, sleep, fc, rec }; PROG.data[days] = v;
+      const C = (S.evoCache ||= {}); C["sleep" + days] = sleep; C["fc" + days] = fc; C["rec" + days] = rec;
+      return v;
+    }).finally(() => { delete PROG.wait[days]; });
+  return (PROG.wait[days] = pr);
+}
+function progPrefetch() { for (const d of [30, 7, 90, 365]) if (d !== S.progDays) progLoad(d).catch(() => {}); }
 // La web vigila la revisión de la BD: cambios hechos desde el chat aparecen solos.
 setInterval(async () => {
   if (document.hidden) return;
@@ -3106,10 +3130,7 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     let el = (had ? mk[k](C[key]) : sk()) || document.createComment(k);  // sin datos: un hueco invisible que guarda su sitio
     grid.append(el);
     const put = (n) => { const x = n || document.createComment(k); if (el.isConnected) el.replaceWith(x); el = x; };
-    api("GET", urls[k] + days).then((v) => {
-      const same = had && JSON.stringify(C[key]) === JSON.stringify(v); C[key] = v;
-      if (!same) put(mk[k](v));
-    }).catch(() => { if (el.classList && el.classList.contains("sk")) put(null); });
+    if (!had) api("GET", urls[k] + days).then((v) => { C[key] = v; put(mk[k](v)); }).catch(() => put(null));
   }
   return grid;
 }
@@ -3142,7 +3163,7 @@ function fcMore(f) {
     chart,
     (f.fuera_de_rango || []).length ? h("div", { class: "note warn" }, `Reposo fuera de lo normal (menos de 40 o más de 100) ${f.fuera_de_rango.length === 1 ? "el " + dateLabel(f.fuera_de_rango[0], { day: "numeric", month: "short" }) : f.fuera_de_rango.length + " días"}. Si se repite sin motivo (fiebre, entreno, error del reloj), coméntalo con el médico.`)
       : h("div", { class: "note" }, "Sin días con el reposo fuera de lo normal (menos de 40 o más de 100). Si baja con las semanas, mejora la forma; si sube varios días seguidos, cansancio, poco sueño, alcohol o enfermedad.")],
-    async () => { const f2 = await api("GET", "/api/fc?dias=" + S.progDays); if (f2.dias.length) fcMore(f2); });
+    async () => { const f2 = (S.evoCache || {})["fc" + S.progDays] || await api("GET", "/api/fc?dias=" + S.progDays); if (f2.dias.length) fcMore(f2); });
 }
 // Pulso en reposo de referencia por edad y sexo (tope de cada nivel, lpm): atleta, excelente, buena, bien, normal, algo alta, alta
 const RHR_L = ["Atleta", "Excelente", "Buena", "Bien", "Normal", "Algo alta", "Alta"];
@@ -3210,7 +3231,7 @@ function recMore(r) {
       h("div", { class: "slst-x faint" }, h("span", null, dateLabel(r.dias[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(r.dias[r.dias.length - 1].fecha, { day: "numeric", month: "short" })))) : null,
     h("div", { class: "kpis k3" }, kpi("Media", r.media != null ? String(r.media) : "—", `${ok.length} mañanas`), kpi("Altas", String(ok.filter((x) => x.puntos >= 67).length), "67 o más"), kpi("Bajas", String(ok.filter((x) => x.puntos < 34).length), "menos de 34")),
     h("div", { class: "note" }, "40 % la HRV de la noche frente a tu media de 30 noches, 30 % el pulso dormido frente al suyo y 30 % la puntuación del sueño. Una mañana baja suele ser mala noche, alcohol, entreno muy duro o enfermedad; lo que cuenta es la tendencia.")],
-    async () => recMore(await api("GET", "/api/recuperacion?dias=" + S.progDays)));
+    async () => recMore((S.evoCache || {})["rec" + S.progDays] || await api("GET", "/api/recuperacion?dias=" + S.progDays)));
 }
 // Gasto: de qué se compone de media, cada día, lo real según el peso y la calibración
 function gastoMore(P) {
@@ -3288,7 +3309,7 @@ function sleepMore(r) {
       kpi("Con objetivo", `${r.noches.filter((x) => x.dormido_min >= R.objetivo_min).length} de ${R.noches}`, "noches")),
     h("div", { class: "hrb-st" }, "Pulso"),
     h("div", { class: "kpis k3" }, kpi("En reposo", R.fc_reposo ? R.fc_reposo + " lpm" : "—", "media del reloj"), kpi("Dormido", R.fc_dormido ? fmt(R.fc_dormido) + " lpm" : "—", "media"), kpi("HRV", R.hrv ? fmt(R.hrv) + " ms" : "—", "media por noche"))],
-    async () => { const r2 = await api("GET", "/api/sleep?dias=" + S.progDays); if (r2.noches.length) sleepMore(r2); });
+    async () => { const r2 = (S.evoCache || {})["sleep" + S.progDays] || await api("GET", "/api/sleep?dias=" + S.progDays); if (r2.noches.length) sleepMore(r2); });
 }
 // Cabecera de las tarjetas de Evolución: el título y un «Más ›» discreto que abre la ficha con todo
 const pgHead = (title, sub, more) => h("div", { class: "pgc-h" }, h("h3", null, title, sub ? h("span", { class: "pgc-sub" }, " · " + sub) : null),
