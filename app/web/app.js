@@ -175,8 +175,8 @@ function periodLine(R, o) {
     h("div", { class: "pl-c" }, h("b", null, R.all ? "Todo" : R.label), o.sub ? h("span", null, o.sub) : null),
     R.all ? null : h("button", { class: "icon-btn", disabled: !R.canNext, onclick: () => o.onMove(R.off + 1), title: "Siguiente" }, icon("right")),
     h("span", { class: "grow" }),
-    !R.all && R.off !== 0 ? h("button", { class: "btn ghost sm", onclick: () => o.onMove(0) }, R.gran === "semana" ? "Esta semana" : R.gran === "mes" ? "Este mes" : "Este año") : null,
-    gsel);
+    !R.all && R.off !== 0 && !o.noCur ? h("button", { class: "btn ghost sm", onclick: () => o.onMove(0) }, R.gran === "semana" ? "Esta semana" : R.gran === "mes" ? "Este mes" : "Este año") : null,
+    gsel, o.extra || null);
 }
 const perSub = (R) => R.all ? `desde ${dateLabel(R.from, { day: "numeric", month: "short", year: "numeric" })}` : R.to < R.end ? `hasta hoy · día ${daysBetween(R.from, R.to) + 1} de ${daysBetween(R.from, R.end) + 1}` : `${dateLabel(R.from, { day: "numeric", month: "short" })} – ${dateLabel(R.end, { day: "numeric", month: "short" })}`;
 // La web vigila la revisión de la BD: cambios hechos desde el chat aparecen solos.
@@ -407,7 +407,7 @@ function icon(name) {
     star: "M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z", chev: "M6 9l6 6 6-6",
     minus: "M5 12h14", image: "M4 5h16v14H4zM8.5 10.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3zM20 15l-5-5-9 9", bars: "M5 20v-7M12 20V5M19 20v-11", barcode: "M4 5v14M7 5v14M10 5v14M14 5v14M16 5v14M20 5v14", camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", out: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
     phone: "M8 2.5h8a1.5 1.5 0 0 1 1.5 1.5v16a1.5 1.5 0 0 1-1.5 1.5H8A1.5 1.5 0 0 1 6.5 20V4A1.5 1.5 0 0 1 8 2.5zM11 18.5h2",
-    activity: "M4 6h3M4 12h3M4 18h3M10 6h10M10 12h10M10 18h10",
+    activity: "M4 6h3M4 12h3M4 18h3M10 6h10M10 12h10M10 18h10", list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     gear: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z",
     swap: "M7 7h13l-3-3M17 17H4l3 3", up: "M12 19V5M6 11l6-6 6 6", pill: "M10.5 20.5l10-10a4.95 4.95 0 0 0-7-7l-10 10a4.95 4.95 0 0 0 7 7zM8.5 8.5l7 7", plug: "M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5", flag: "M5 21V4M5 4h12l-2.5 4L17 12H5", flame: "M12 3c1 3 4 5 4 9a4 4 0 0 1-8 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 0-8z", bolt: "M13 2L4 14h7l-1 8 9-12h-7z", cal: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
     target: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8z", shield: "M12 3l7 3v5c0 5-3 8.5-7 10-4-1.5-7-5-7-10V6z", bell: "M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0", medal: "M12 21a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM8.5 9.5L6 3h4l2 5M15.5 9.5L18 3h-4l-2 5", check: "M5 12l5 5 9-10", route: "M6 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM18 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 15V9a4 4 0 0 1 4-4h6M18 9v6a4 4 0 0 1-4 4H8", dumbbell: "M6 7v10M3 9v6M18 7v10M21 9v6M6 12h12", trophy: "M8 4h8v5a4 4 0 0 1-8 0zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8M10 17h4v3h-4z", scale: "M5 4h14v16H5zM9 9a3 3 0 0 1 6 0M12 9l1-2",
@@ -3402,8 +3402,10 @@ function sleepMore(r) {
 // Cabecera de las tarjetas de Evolución: el título y un «Más ›» discreto que abre la ficha con todo
 const pgHead = (title, sub, more) => h("div", { class: "pgc-h" }, h("h3", null, title, sub ? h("span", { class: "pgc-sub" }, " · " + sub) : null),
   more ? h("button", { class: "pgc-more", onclick: more }, "Más", icon("right")) : null);
-// Dentro de la ficha: el acceso a cada día (la misma ficha que al tocar la tarjeta en Hoy, con ‹ › para moverse)
-const pgDays = (txt, fn) => h("button", { class: "pg-days", onclick: fn }, icon("cal"), h("span", { class: "grow" }, h("b", null, "Por días"), h("span", null, txt)), icon("right"));
+// Dentro de la ficha: el acceso a cada día (la misma ficha que al tocar la tarjeta en Hoy, con ‹ › para moverse).
+// pgSheet lo saca del cuerpo y lo pone como botón «Días» al final de la línea del periodo.
+const pgDays = (txt, fn) => ({ _days: fn, txt });
+const pgDaysBtn = (d) => h("button", { class: "btn sm pg-dbtn", title: "Ver " + d.txt, onclick: d._days }, icon("list"), tx("Días"));
 async function openDay(d, fn) { try { const st = await api("GET", "/api/state?date=" + (d || todayISO())); st._nav = true; fn(st); } catch (e) { toast(e.message, { error: true }); } }
 // Peso y cuerpo: la gráfica completa, el resumen del periodo, la báscula con cada pesaje y el acceso a cada día
 function weightMore(P) {
@@ -3470,8 +3472,11 @@ function pgSheet(title, body, reopen) {
       SR = R2; PG_RELOAD = true; try { await reopen(v); } finally { PG_RELOAD = false; }
     } catch (e) { toast(e.message, { error: true }); } finally { PG_BUSY = false; if (b0) b0.classList.remove("pg-loading"); }
   };
-  const line = reopen ? periodLine(R, { sub: perSub(R), onMove: go, cls: "pg-line" }) : null;
-  const full = [line, ...[body].flat()].filter(Boolean), ex = PG_CTL[title];
+  const parts = [body].flat().filter(Boolean), dd = parts.find((x) => x && x._days), rest = parts.filter((x) => !(x && x._days));
+  const dbtn = dd ? pgDaysBtn(dd) : null;
+  // Dentro de la ficha no hay «Este mes»: para volver al actual basta cerrarla y abrirla, o el calendario
+  const line = reopen ? periodLine(R, { sub: perSub(R), onMove: go, cls: "pg-line", noCur: true, extra: dbtn }) : dbtn ? h("div", { class: "pline pg-line" }, h("span", { class: "grow" }), dbtn) : null;
+  const full = [line, ...rest], ex = PG_CTL[title];
   if (PG_RELOAD && ex && ex.el.isConnected) { ex.set(title, full, null, { wide: true }); return ex; }
   return (PG_CTL[title] = sheet(title, full, null, { wide: true, key: "mas:" + title }));
 }
