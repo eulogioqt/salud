@@ -545,6 +545,8 @@ function viewHoy() {
     prev.map((d) => h("button", { class: "ow-d", onclick: () => goDay(d) }, tx(dateLabel(d, { weekday: "short", day: "numeric", month: "short" }))))) : null;
   const wrap = h("div", { class: closed ? "locked" : "" }, head, suppReminders(st), warn, summaryCard(st), bodyStrip(st));
   for (const [m] of MEALS) { const mb = mealBlock(st, m, closed); if (mb) wrap.append(mb); }
+  const al = alcoholLine(st); if (al) wrap.append(al);
+  const cb = cycleBlock(st, closed); if (cb) wrap.append(cb);
   const sb = suppBlock(st, closed); if (sb) wrap.append(sb);
   wrap.append(h("div", { class: "closebar" }, closed
     ? h("button", { class: "btn ghost", onclick: () => reopenSheet(st.date) }, "Reabrir día")  // el resumen del cierre está en «Desglose»
@@ -1425,7 +1427,8 @@ function suppReminders(st) {
 }
 // Suplementos: solo los que tocan ese día (y los que ya has tomado); los demás, con «+ Otro»
 function suppBlock(st, closed) {
-  const all = st.supplements || [];
+  const pillId = st.ciclo && st.ciclo.pildora ? st.ciclo.pildora.id : null;
+  const all = (st.supplements || []).filter((x) => x.id !== pillId);
   const taken = st.supplements_taken || {};
   if (!all.length) return null;
   const sups = all.filter((x) => x.due || x.id in taken), rest = all.filter((x) => !sups.includes(x));
@@ -2019,10 +2022,13 @@ function estimateFields(init) {
   const srcSeg = h("div", { class: "seg full src-seg" });
   const drawSrc = () => { srcSeg.replaceChildren(...[["etiqueta", "Etiqueta", exact], ["estimacion", "Estimación", !exact]].map(([k, l, on]) =>
     h("button", { type: "button", class: on ? "on" : "", onclick: () => { exact = k === "etiqueta"; drawSrc(); rngBox.classList.toggle("hidden", exact); } }, l))); };
-  const open = init.kcal_min != null || init.kcal_max != null || !!init.note;
+  // Bebidas con alcohol: los gramos de alcohol puro del total (los pone el agente; aquí se pueden poner o corregir)
+  const alcG = h("input", { class: "input num", inputMode: "decimal", placeholder: "—", value: init.alcohol_g == null ? "" : String(init.alcohol_g).replace(".", ",") });
+  const open = init.kcal_min != null || init.kcal_max != null || !!init.note || init.alcohol_g != null;
   const rngBox = h("div", { class: "n-grid2" + (exact ? " hidden" : "") }, field("Mínimo (kcal del total)", mn), field("Máximo", mx));
   drawSrc();
-  const more = h("div", { class: "n-morebox" + (open ? "" : " hidden") }, rngBox, field("Detalles", nota));
+  const more = h("div", { class: "n-morebox" + (open ? "" : " hidden") }, rngBox, field("Detalles", nota),
+    h("div", { class: "gap-top" }, field("Alcohol (g del total)", alcG), h("div", { class: "faint sm alc-hint" }, "Solo en bebidas: una caña ≈ 8 g, una copa de vino ≈ 12 g, un cubata ≈ 16–22 g.")));
   const moreBtn = h("button", { type: "button", class: "n-more" + (open ? " hidden" : ""), onclick: () => { more.classList.remove("hidden"); moreBtn.classList.add("hidden"); (exact ? nota : mn).focus(); } }, icon("plus"), "Margen y detalles");
   f.el = h("div", { class: "n-est" },
     field("Qué es", name),
@@ -2041,7 +2047,7 @@ function estimateFields(init) {
     const vals = { ...n, kcal_min: exact ? null : parseNum(mn.value), kcal_max: exact ? null : parseNum(mx.value), exacto: exact };
     if ([kc, p, c, g, mn, mx].some((el) => el.value !== "" && Number.isNaN(parseNum(el.value)))) { toast("Hay un número no válido", { error: true }); return null; }
     const lbl = isM() ? `${qe ? "~" : ""}${fmt(x)} ${unit}` : unit === "r" ? (x === 1 ? "1 ración" : x === 0.5 ? "media ración" : `${fmt(x, 1)} raciones`) : (x === 1 ? "1 unidad" : `${fmt(x, 1)} unidades`);
-    return { name: name.value.trim(), unit_label: lbl, ...vals, note: nota.value.trim() || null, meal: meal.value, time: time.value };
+    return { name: name.value.trim(), unit_label: lbl, ...vals, note: nota.value.trim() || null, meal: meal.value, time: time.value, alcohol_g: parseNum(alcG.value) || null };
   };
   return f;
 }
@@ -2298,6 +2304,7 @@ function viewLibrary() {
     const match = (n) => !q || q.split(/\s+/).filter(Boolean).every((w) => norm(n).includes(w));
     const sk = S.libSrc || "";
     const foods = c.foods.filter((f) => !f.deleted && match(f.name + " " + (f.original_name || "") + " " + (f.brand || "") + " " + (f.notes || "")) && (F === "oculto" ? f.hidden : !f.hidden) &&
+      (F === "oculto" || !(f.supp_key === "pildora" || /p[ií]ldora anticonceptiva/i.test(f.name || ""))) &&  // la píldora va en Ciclo
       (!sk || (f.kind === "producto" && srcKind(f) === sk)) &&
       (F === "todo" || F === "oculto" || (F === "supl" && isSupp(f)) || (F === "producto" && f.kind === "producto") || (F === "oculto" && f.kind === "receta")));
     const tpls = c.templates.filter((t) => !t.deleted && match(t.name) && (F === "oculto" ? t.hidden : !t.hidden) && !sk && ["todo", "receta", "oculto"].includes(F));
@@ -2568,6 +2575,12 @@ function foodEditor(f, opt = {}) {
   const sourceText = () => ({ etiqueta: /^cat[aá]logo/i.test(src0) ? src0 : "Etiqueta" + (offCode ? " · " + offCode : ""), off: "Open Food Facts" + (offCode ? " · " + offCode : ""), estimacion: /^(etiqueta|open food facts)/i.test(src0) || !src0 ? "Estimación" : src0 })[srcSel.value];
   // Descripción interna: solo en la ficha del producto (no al añadirlo al día); sirve para encontrarlo al buscar
   const notes = h("textarea", { class: "input", rows: 2, placeholder: "Aspecto, envase, dónde se compra…" }, f.notes || "");
+  // Bebidas con alcohol: el % vol de la etiqueta (con él, los gramos de alcohol de lo que apuntas)
+  const alc = h("input", { class: "input num", inputMode: "decimal", placeholder: "—", value: f.alcohol_pct != null ? String(f.alcohol_pct).replace(".", ",") : "" });
+  const alcHint = h("div", { class: "faint sm alc-hint" });
+  const drawAlc = () => { const v = parseNum(alc.value), u = (f.units || []).find((x) => x.unit === "ml" && x.amount) || (f.units || []).find((x) => x.unit === "g" && x.amount);
+    alcHint.textContent = v > 0 ? (u ? `${u.label} = ${fmt(u.amount * v / 100 * 0.789, 1)} g de alcohol` : `100 ml = ${fmt(100 * v / 100 * 0.789, 1)} g de alcohol`) : "Solo en bebidas con alcohol: el % vol de la etiqueta."; };
+  alc.addEventListener("input", drawAlc); drawAlc();
   const dirtyF = () => { if (typeof sh !== "undefined" && sh && sh.markDirty) sh.markDirty(); };
   // Valores de Open Food Facts: bloqueados; «editar» los pasa a mano (y la fuente deja de ser Open Food Facts)
   // Editar los valores de Open Food Facts: pasan a ser tuyos (Etiqueta) y el código de barras se queda
@@ -2592,6 +2605,7 @@ function foodEditor(f, opt = {}) {
     if (typeof sh !== "undefined" && sh.markDirty) sh.markDirty();
     if (!name.value.trim() || isNew) name.value = o.name || name.value;
     if (!brand.value.trim() && o.brand) brand.value = o.brand;
+    if (o.alcohol_pct && !alc.value.trim()) { alc.value = String(o.alcohol_pct).replace(".", ","); drawAlc(); }
     offCode = o.code; srcSel.value = "off"; drawSrc();
     if (completeBtn) completeBtn.classList.add("hidden");
     setTimeout(() => applyLock(), 0);
@@ -2622,7 +2636,8 @@ function foodEditor(f, opt = {}) {
   // Lo importante a la vista (foto, nombre, valores y medidas); lo demás, en «Más datos»
   const more = h("details", { class: "fe-more" }, h("summary", null, "Más"),
     h("div", { class: "grid2" }, field("Marca", brand), field("Categoría", cat)),
-    h("div", { class: "gap-top" }, field("Descripción", notes)), orig);
+    h("div", { class: "gap-top" }, field("Descripción", notes)),
+    h("div", { class: "gap-top" }, field("Alcohol (% vol)", alc), alcHint), orig);
   const body = [dl, completeBtn, offNote,
     edHead(name, photoBox),
     mx.el, h("div", { class: "gap-top src-field" }, field("Origen de los valores", srcSeg)), sched.el, more];
@@ -2633,7 +2648,7 @@ function foodEditor(f, opt = {}) {
     const twin = isNew && !(opt.off && opt.off.allow_dup) && (S.catalog.foods || []).find((x) => !x.deleted && norm(x.name) === norm(name.value.trim()) && norm(x.brand || "") === norm(brand.value.trim()));
     if (twin && !confirm(`Ya tienes «${dname(twin)}». ¿Crear otro igualmente?`)) return;
     const portions = md.portions;
-    const data = { ...(/suplement/i.test(cat.value) ? sched.data() : {}), ...((opt.off && opt.off.allow_dup) || twin ? { allow_dup: true } : {}), name: name.value.trim(), category: cat.value.trim() || null, brand: brand.value.trim() || null, status: status.value, source: sourceText(), notes: notes.value.trim() || null, portions, ...(accept === true ? { reviewed: true } : {}), ...(!isNew && md.default_unit !== undefined ? { default_unit: md.default_unit || null } : {}) };
+    const data = { ...(/suplement/i.test(cat.value) ? sched.data() : {}), ...((opt.off && opt.off.allow_dup) || twin ? { allow_dup: true } : {}), name: name.value.trim(), category: cat.value.trim() || null, brand: brand.value.trim() || null, status: status.value, source: sourceText(), notes: notes.value.trim() || null, portions, alcohol_pct: parseNum(alc.value) || null, ...(accept === true ? { reviewed: true } : {}), ...(!isNew && md.default_unit !== undefined ? { default_unit: md.default_unit || null } : {}) };
     if (isNew) {
       const created = await act(() => api("POST", "/api/foods", data), "Producto creado");
       if (pendingImg && created) {
@@ -3185,30 +3200,6 @@ function sparkBars(vals, col, goal) {
   const mx = Math.max(goal || 0, ...vals.map((x) => x || 0)) || 1;
   return h("div", { class: "evc-bars" }, vals.slice(-16).map((x) => h("i", { style: { height: Math.max(6, 100 * (x || 0) / mx) + "%", background: col, opacity: goal && (x || 0) < goal ? 0.45 : 1 } })));
 }
-// Ciclo con la píldora (21+7…): en qué punto está hoy, cuándo empieza el descanso y el sangrado esperado
-const cycPill = () => (S.catalog && S.catalog.foods || []).find((f) => !f.deleted && !f.hidden && /p[ií]ldora/i.test(f.name || "") && /^\d+\+\d+$/.test(f.supp_cycle || "") && f.supp_cycle_start);
-function cycInfo(f, d = todayISO()) {
-  const [on, off] = f.supp_cycle.split("+").map(Number), L = on + off, k = daysBetween(f.supp_cycle_start, d);
-  if (k < 0) return null;
-  const m = k % L, start = addDays(d, -m), restA = addDays(start, on), restB = addDays(start, L - 1);
-  return { on, off, L, day: m + 1, rest: m >= on, restA, restB, next: m >= on ? addDays(restB, 1) : restA, start };
-}
-function cycleSheet(f) {
-  const t = todayISO(), c = cycInfo(f, t), dl = (d, o) => dateLabel(d, o || { weekday: "short", day: "numeric", month: "short" });
-  const dow = (iso) => (new Date(iso + "T12:00").getDay() + 6) % 7, first = addDays(t, -dow(t) - 7);
-  const g = h("div", { class: "sst-cal cyc" }, ["L", "M", "X", "J", "V", "S", "D"].map((x) => h("span", { class: "sst-wd" }, x)));
-  for (let i = 0; i < 42; i++) { const d = addDays(first, i), ci = cycInfo(f, d), n = +d.slice(8);
-    g.append(h("span", { class: "sst-d " + (!ci ? "off" : ci.rest ? "rest" : "ok") + (d === t ? " today" : ""), "data-tip": `${dl(d)}\n${!ci ? "Antes de empezar" : ci.rest ? `Descanso · día ${ci.day - ci.on} de ${ci.off}` : `Toma · día ${ci.day} de ${ci.on}`}` },
-      n === 1 ? h("b", null, dateLabel(d, { month: "short" }).replace(".", "")) : String(n))); }
-  sheet("Ciclo", [
-    c ? h("div", { class: "cyc-hero" }, h("b", { class: "num" }, c.rest ? "Descanso" : `Día ${c.day}`),
-      h("span", null, c.rest ? `día ${c.day - c.on} de ${c.off} · vuelves a tomarla el ${dl(c.next, { weekday: "long", day: "numeric", month: "long" })}` : `de ${c.on} de toma · el descanso empieza el ${dl(c.restA, { weekday: "long", day: "numeric", month: "long" })}`)) : null,
-    h("div", { class: "cyc-prev" }, g, h("div", { class: "sst-leg" }, h("span", null, h("i", { class: "sst-d ok" }), "Toma"), h("span", null, h("i", { class: "sst-d rest" }), "Descanso: sangrado esperado"))),
-    h("div", { class: "note" }, "Con la píldora combinada no hay ovulación: el sangrado suele llegar en los días de descanso, 2 o 3 días después de la última toma."),
-    h("div", { class: "set-list", style: { marginTop: "12px" } }, h("button", { class: "set-row tap", onclick: () => foodEditor(f) },
-      h("span", { class: "grow" }, h("b", null, f.name), h("span", null, `${c ? c.on : "?"} días de toma y ${c ? c.off : "?"} de descanso` + (f.supp_time ? " · a las " + f.supp_time.slice(0, 5) : "") + (f.supp_notify === 0 ? " · sin aviso" : " · con aviso"))),
-      h("span", { class: "chev" }, icon("right"))))], null, { sub: "Con la píldora" });
-}
 function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
   const R = evoR(), per = R.per;
   const card = (ic, col, title, val, unit, sub, chart, open) => h("button", { class: "evc", onclick: () => { SR = null; open(); } },
@@ -3226,10 +3217,6 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     card("🔥", "#e07a3a", "Gasto", avgT ? fmt(avgT) : "—", "kcal/día", cal.observed_maintenance != null ? `Real según tu peso: ${fmt(cal.observed_maintenance)}` : "estimado", sparkLine(hist.map((d) => d.tdee_complete ? d.tdee : null), "#e07a3a"), () => gastoMore(P)),
     card("👟", "#d6a23a", "Pasos", avgS ? fmt(avgS) : "—", "al día", steps.length ? `Objetivo cumplido ${steps.filter((d) => d.steps >= goal).length} de ${steps.length} días` : "sin datos", sparkBars(steps.map((d) => d.steps), "#d6a23a", goal), () => stepsMore(P.history, P.steps_goal)),
     card("🏋", "#4a73d9", "Entrenos", t.per_week != null ? fmt(t.per_week, 1) : "—", "/semana", t.minutes ? `${fmt(Math.floor(t.minutes / 60))} h ${fmt(t.minutes % 60)} min ${per}` : "sin entrenos", sparkBars(weeks, "#4a73d9"), () => { location.hash = "#/training"; }),
-    (() => { const f = cycPill(), c = f && cycInfo(f); if (!c) return null;
-      const strip = h("div", { class: "cyc-strip" }, Array.from({ length: c.L }, (_, i) => h("i", { class: (i >= c.on ? "r" : "") + (i === c.day - 1 ? " on" : "") })));
-      return card("♀", "#d0577e", "Ciclo", c.rest ? "Descanso" : `Día ${c.day}`, c.rest ? `${c.day - c.on} de ${c.off}` : `de ${c.on}`,
-        c.rest ? `Vuelves a tomarla el ${dateLabel(c.next, { weekday: "short", day: "numeric", month: "short" })}` : `Descanso desde el ${dateLabel(c.restA, { weekday: "short", day: "numeric", month: "short" })}`, strip, () => cycleSheet(f)); })(),
     sup.length ? card("💊", "#8a6dd1", "Suplementos", fmt(supAvg), "% constancia", sup.length > 1 ? `${sup.length} suplementos` : supTop ? supTop.name : "", sparkBars(sup.map((x) => x.pct30), "#8a6dd1"), () => { const sp = suppStatsPanel(sup); if (sp) sp.classList.add("flat", "bare"); pgSheet("Suplementos", sp, (v) => { const s2 = suppStatsPanel((v.progress.supplements || []).filter((x) => x.pct30 != null && !/p[ií]ldora/i.test(x.name || ""))); if (s2) s2.classList.add("flat", "bare"); return pgSheet("Suplementos", s2); }); }) : null);
   // Con reloj: sueño, pulso y recuperación. Se pintan al momento con lo último que se cargó para ese periodo (sin saltos);
   // la primera vez, una tarjeta «cargando» en su sitio. Luego se piden de nuevo y solo se cambia la tarjeta si algo cambió.
@@ -3244,10 +3231,21 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
       return card("↻", "#1f9e8f", "Recuperación", u ? String(u.puntos) : "—", u ? "/ 100" : "", u ? h("span", null, h("span", { class: "slb " + lv[0] }, lv[1]), ` · media ${r.media}`) : `Faltan ${r.faltan || 1} noches con el reloj`,
         sparkBars(r.dias.map((x) => x.puntos || 0), "#1f9e8f"), () => recMore(r)); },
   };
-  const urls = { sleep: "/api/sleep?dias=", fc: "/api/fc?dias=", rec: "/api/recuperacion?dias=" };
-  for (const k of ["sleep", "fc", "rec"]) {
+  // Ciclo (si está activado) y Alcohol y descanso (si has bebido en el periodo): sin «cargando», solo salen si hay algo
+  mk.ciclo = (c) => { if (!c || !c.activo) return null; const hd = cycHead(c), p = c.pildora, pr = c.prediccion;
+    let strip = null;
+    if (c.metodo === "pildora" && p && p.estado && p.estado.on) { const s_ = p.estado, L = s_.on + s_.off;
+      strip = h("div", { class: "cyc-strip" }, Array.from({ length: L }, (_, i) => h("i", { class: (i >= s_.on ? "r" : "") + (i === s_.dia - 1 ? " on" : "") }))); }
+    else if (pr) { const L = Math.round(pr.media), dn = Math.min(pr.dia, L), rl = Math.round(c.stats.regla_media || 5), fo = pr.fertil ? daysBetween(pr.inicio_ultima, pr.fertil[0]) : -1;
+      strip = h("div", { class: "cyc-strip" }, Array.from({ length: L }, (_, i) => h("i", { class: (i < rl ? "b" : fo >= 0 && i >= fo && i <= fo + 5 ? "f" : "") + (i === dn - 1 ? " on" : "") }))); }
+    return card("♀", "#d0577e", "Ciclo", hd.big, "", hd.right ? `${hd.right[0]} ${hd.right[1]}` : hd.sub, strip, () => cycleSheet()); };
+  mk.alc = (a) => a && a.dias_con ? card("🍷", "#9b4d6a", "Alcohol y descanso", fmt(a.por_semana_g), "g/semana",
+    a.con && a.sin && a.con.recuperacion != null && a.sin.recuperacion != null ? `Recuperación ${fmt(a.con.recuperacion)} con alcohol, ${fmt(a.sin.recuperacion)} sin` : `${a.dias_con} día${a.dias_con > 1 ? "s" : ""} con alcohol ${per}`,
+    sparkBars(a.dias.slice(-16).map((x) => x.g), "#9b4d6a"), () => alcoholSheet(a, R)) : null;
+  const urls = { sleep: "/api/sleep?dias=", fc: "/api/fc?dias=", rec: "/api/recuperacion?dias=", ciclo: "/api/ciclo?x=", alc: "/api/alcohol?dias=" };
+  for (const k of ["sleep", "fc", "rec", "ciclo", "alc"]) {
     const key = k + days, had = key in C;
-    let el = (had ? mk[k](C[key]) : sk()) || document.createComment(k);  // sin datos: un hueco invisible que guarda su sitio
+    let el = (had ? mk[k](C[key]) : k === "ciclo" || k === "alc" ? null : sk()) || document.createComment(k);  // sin datos: un hueco invisible que guarda su sitio
     grid.append(el);
     const put = (n) => { const x = n || document.createComment(k); if (el.isConnected) el.replaceWith(x); el = x; };
     if (!had) api("GET", urls[k] + `${R.days}&hasta=${R.to}`).then((v) => { C[key] = v; put(mk[k](v)); }).catch(() => put(null));
@@ -4336,18 +4334,14 @@ async function settingsSheet() {
   birth.addEventListener("change", async () => { if (await save({ fecha_nacimiento: birth.value })) ageTx.textContent = age() != null ? `${age()} años` : "Para la edad"; });
   const sexSeg = () => h("span", { class: "seg set-seg" }, [["H", "Hombre"], ["M", "Mujer"]].map(([k, l]) =>
     h("button", { type: "button", class: (st.sexo || "").toUpperCase() === k ? "on" : "", onclick: async (e) => { e.preventDefault(); if (await save({ sexo: k })) draw(); } }, l)));
-  // Ciclo (mujeres): la píldora se lleva como un suplemento con días de descanso; aquí, el acceso directo
-  const pills = () => (S.catalog && S.catalog.foods || []).filter((f) => !f.deleted && /p[ií]ldora/i.test(f.name || ""));
-  const pillSub = (f) => { const c = /^(\d+)\+(\d+)$/.exec(f.supp_cycle || ""); return [c ? `${c[1]} días sí y ${c[2]} de descanso` : "Cada día", f.supp_time ? "a las " + f.supp_time.slice(0, 5) : null,
-    f.hidden ? "oculta" : f.supp_notify === 0 ? "sin aviso" : "con aviso"].filter(Boolean).join(" · "); };
+  // Ciclo: un resumen y, al tocarlo, sus ajustes (activarlo, anticonceptivo, píldora y avisos)
+  let cy = null;
+  api("GET", "/api/ciclo").then((v) => { cy = v; draw(); }).catch(() => {});
   const cycle = () => {
-    const ps = pills();
-    return [h("div", { class: "sec-t" }, "Ciclo"),
-      h("div", { class: "set-list" }, ps.length ? ps.map((f) => row(f.name, pillSub(f), null, () => foodEditor(f)))
-        : row("Píldora", "Recordatorio a su hora, con su semana de descanso", h("span", { class: "lnk" }, "Añadir"), async () => {
-          const f = await act(() => api("POST", "/api/supplements/catalog/pildora", {}), "Píldora añadida");
-          if (f) { await loadCatalog().catch(() => {}); draw(); const fo = pills()[0]; if (fo) foodEditor(fo); } })),
-      h("div", { class: "note" }, "Toca la píldora para cambiar los días de toma y de descanso, la hora y el aviso.")];
+    if (!cy || (!cy.activo && (st.sexo || "").toUpperCase() !== "M")) return null;
+    const M = { ninguno: "Sin anticonceptivo", pildora: "Con píldora", otro: "Otro anticonceptivo" }, p = cy.pildora;
+    const sub = !cy.activo ? "Desactivado" : [M[cy.metodo], cy.metodo === "pildora" && p ? `${p.pauta.replace("+0", " seguidas").replace("+", " + ")}${p.hora ? " · a las " + p.hora : ""}` : null].filter(Boolean).join(" · ");
+    return [h("div", { class: "sec-t" }, "Ciclo"), h("div", { class: "set-list" }, row("Seguimiento del ciclo", sub, null, () => cycSettingsSheet(cy, async () => { cy = await api("GET", "/api/ciclo"); draw(); })))];
   };
   const histSheet = () => sheet("Historial de objetivos", h("div", { class: "thist" }, [...data.targets].reverse().map((t) => h("div", { class: "thist-r" },
     h("span", { class: "thist-d" }, dateLabel(t.valid_from, { day: "numeric", month: "short", year: "numeric" })),
@@ -4367,6 +4361,8 @@ async function settingsSheet() {
         h("div", { class: "set-row" }, h("span", { class: "grow" }, h("b", null, "Sexo")), sexSeg()),
         row("Peso sin pesajes", "Solo si aún no te has pesado nunca", unitIn("peso_estimado_kg", "kg"))),
       h("div", { class: "note" }, "Sirven para calcular lo que gastas (metabolismo basal) y tus niveles de fuerza."),
+      h("div", { class: "sec-t" }, "Pulso"),
+      h("div", { class: "set-list" }, row("FC máxima", age() != null ? `Para las zonas. Vacía: 220 − edad = ${220 - age()} (como Zepp)` : "Para las zonas. Vacía: 220 − edad", unitIn("fc_max", "lpm", age() != null ? String(220 - age()) : "—"))),
       (st.sexo || "").toUpperCase() === "M" ? cycle() : null,
       h("div", { class: "sec-t" }, "Datos"),
       h("div", { class: "set-list" },
@@ -4792,4 +4788,225 @@ async function pushAsk() {
         try { const ok = await pushOn(); await save(ok ? "sí" : "no"); sh.close(); toast(ok ? "Avisos activados" : "Sin permiso para avisar: puedes activarlos en Perfil → Avisos", { error: !ok }); }
         catch (e) { toast(e.message, { error: true }); }
       } }, "Activar")], { center: true });
+}
+
+
+// ---------------------------------------------------------------- ciclo
+// Tres modos (Ajustes → Ciclo): sin anticonceptivo (regla prevista y días fértiles estimados), píldora (día del blíster,
+// «Tomada» y el sangrado en el descanso) u otro (solo sangrado y síntomas). Lo de cada día (sangrado, síntomas, ánimo…)
+// se apunta en su ficha; nada es obligatorio y el cierre del día no pregunta nada (solo recuerda la píldora si falta).
+const CY_FLOW = [["nada", "Nada"], ["manchado", "Manchado"], ["ligero", "Ligero"], ["medio", "Medio"], ["abundante", "Abundante"]];
+const CY_MOOD = [["bien", "Bien"], ["irritable", "Irritable"], ["triste", "Triste"], ["ansiosa", "Ansiosa"]];
+const CY_SEX = [["no", "No"], ["protegida", "Con protección"], ["sin_proteccion", "Sin protección"]];
+const CY_TEST = [["ovulacion_pos", "Ovulación +"], ["ovulacion_neg", "Ovulación −"], ["embarazo_pos", "Embarazo +"], ["embarazo_neg", "Embarazo −"]];
+const CY_FASE = { regla: "regla", folicular: "fase folicular", fertil: "días fértiles (estimados)", lutea: "fase lútea" };
+const CY_BLEED = ["ligero", "medio", "abundante"];
+const dShort = (d) => dateLabel(d, { day: "numeric", month: "short" }).replace(".", "");
+const dWk = (d) => dateLabel(d, { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, "");
+// Lo principal en una línea: «Día 18 · regla en 12–14 días», «Píldora · día 17 de 21», «Descanso · vuelves el lun 8»…
+function cycHead(c) {
+  const p = c.pildora, pr = c.prediccion;
+  if (c.metodo === "pildora") {
+    const s = p && p.estado;
+    if (!s) return { big: "Píldora", sub: "Configúrala en Ajustes → Ciclo", right: null };
+    if (s.antes) return { big: "Píldora", sub: `empiezas el ${dWk(s.empieza)}`, right: null };
+    if (s.descanso) return { big: "Descanso", sub: `día ${s.dia - s.on} de ${s.off} · sangrado esperado`, right: ["Vuelves a tomarla", rel(s.siguiente), dWk(s.siguiente)] };
+    return { big: `Día ${s.dia}`, sub: `de ${s.on} de toma · píldora ${p.pauta}`, right: s.off ? ["Descanso", rel(s.descanso_desde), `${dWk(s.descanso_desde)} – ${dWk(s.descanso_hasta)}`] : null };
+  }
+  if (!pr) return { big: "Ciclo", sub: "Apunta tu regla para empezar", right: null };
+  if (pr.en_regla) return { big: `Regla · día ${pr.dia}`, sub: "apúntala hasta que termine", right: null };
+  if (pr.retraso) return { big: `Día ${pr.dia}`, sub: `del ciclo · retraso de ${pr.retraso} día${pr.retraso > 1 ? "s" : ""}`, right: ["Regla prevista", `hace ${pr.retraso} día${pr.retraso > 1 ? "s" : ""}`, dShort(pr.proxima)] };
+  const a = Math.max(0, pr.en_dias - (daysBetween(pr.desde, pr.proxima))), b = pr.en_dias + daysBetween(pr.proxima, pr.hasta);
+  return { big: `Día ${pr.dia}`, sub: `del ciclo · ${CY_FASE[pr.fase]}`, right: ["Próxima regla", a === b ? `en ${a} días` : `en ${a}–${b} días`, `${dShort(pr.desde)} – ${dShort(pr.hasta)}`] };
+}
+const rel = (d) => { const n = daysBetween(todayISO(), d); return n <= 0 ? "hoy" : n === 1 ? "mañana" : `en ${n} días`; };
+// Estado de cada día para el calendario: regla apuntada, manchado, prevista, fértil; con píldora, toma o descanso
+function cycDayState(c, d) {
+  const x = c.dias[d], pr = c.prediccion, p = c.pildora;
+  const cls = [];
+  if (x && CY_BLEED.includes(x.flow)) cls.push("cy-bl");
+  else if (x && x.flow === "manchado") cls.push("cy-sp");
+  else if (c.metodo === "pildora" && p && p.inicio && p.pauta) {
+    const [on, off] = p.pauta.split("+").map(Number), k = daysBetween(p.inicio, d);
+    if (k >= 0) cls.push(k % (on + off) >= on ? "cy-rest" : "cy-take");
+  } else if (pr) {
+    const rl = Math.round(c.stats.regla_media || 5);
+    if (d > todayISO() && d >= pr.desde && d <= addDays(pr.hasta, rl - 1)) cls.push("cy-pred");
+    if (pr.fertil && d >= pr.fertil[0] && d <= pr.fertil[1] && !cls.length) cls.push("cy-fer");
+  }
+  if (x && ((x.symptoms || []).length || x.mood || x.note || x.sex || x.test)) cls.push("cy-dot");
+  return cls;
+}
+function cycCalendar(c, month, onDay) {
+  const t = todayISO(), m0 = month + "-01", dow = (iso) => (new Date(iso + "T12:00").getDay() + 6) % 7;
+  const first = addDays(m0, -dow(m0)), g = h("div", { class: "cy-cal" }, ["L", "M", "X", "J", "V", "S", "D"].map((x) => h("span", { class: "cy-wd" }, x)));
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(first, i);
+    if (i >= 35 && d.slice(0, 7) !== month) break;
+    const cls = cycDayState(c, d), out = d.slice(0, 7) !== month;
+    g.append(h("button", { type: "button", class: "cy-d " + cls.join(" ") + (d === t ? " today" : "") + (out ? " out" : "") + (d > t ? " fut" : ""),
+      disabled: d > t, onclick: () => onDay(d) }, String(+d.slice(8))));
+  }
+  return g;
+}
+async function cycleSheet(month) {
+  let c;
+  const sh = sheet("Ciclo", h("div", { class: "sk-load" }, h("i", { class: "spin" }), "Cargando…"), null, { key: "ciclo" });
+  try { c = await api("GET", "/api/ciclo"); } catch (e) { sh.close(); return toast(e.message, { error: true }); }
+  month = month || todayISO().slice(0, 7);
+  const reload = async () => { try { c = await api("GET", "/api/ciclo"); draw(); refresh().catch(() => {}); } catch (e) { toast(e.message, { error: true }); } };
+  const draw = () => {
+    if (!sh.el.isConnected) return;
+    const hd = cycHead(c), st = c.stats, p = c.pildora, pill = c.metodo === "pildora";
+    const mLab = cap1(new Date(month + "-15T12:00").toLocaleDateString("es-ES", { month: "long", year: "numeric" }));
+    const kv = (l, v, s_) => h("div", { class: "cy-kv" }, h("span", null, l), h("b", { class: "num" }, v), s_ ? h("small", { class: "faint" }, " · " + s_) : null);
+    const leg = pill ? [["cy-take", "Toma"], ["cy-rest", "Descanso (sangrado)"], ["cy-bl", "Sangrado apuntado"]]
+      : [["cy-bl", "Regla"], ["cy-pred", "Prevista"], ...(c.metodo === "ninguno" ? [["cy-fer", "Días fértiles (estimados)"]] : [])];
+    sh.set("Ciclo", [
+      h("div", { class: "cy-top" }, h("div", { class: "grow" }, h("b", { class: "cy-big" }, hd.big), h("span", { class: "faint" }, hd.sub)),
+        hd.right ? h("div", { class: "cy-r" }, h("span", { class: "faint" }, hd.right[0]), h("b", null, hd.right[1]), h("small", { class: "faint" }, hd.right[2])) : null),
+      st.irregular && !pill ? h("div", { class: "note warn" }, `Tus últimos ciclos varían bastante (de ${st.min} a ${st.max} días). Es frecuente, pero si sigue así o cambia de golpe, coméntalo con tu médico.`) : null,
+      pill && p && p.toca_hoy ? h("div", { class: "cy-pill" }, h("b", null, "Píldora de hoy"), h("span", { class: "grow faint" }, p.hora ? "a las " + p.hora : ""),
+        h("button", { class: "btn sm" + (p.tomada ? " primary" : ""), onclick: async () => { await cycTake(p, p.tomada); reload(); } }, p.tomada ? [icon("check"), " Tomada"] : "Marcar tomada")) : null,
+      h("div", { class: "cy-calw" },
+        h("div", { class: "cy-mh" }, h("button", { class: "icon-btn", onclick: () => { month = addDays(month + "-01", -1).slice(0, 7); draw(); } }, icon("left")),
+          h("b", { class: "grow" }, mLab), h("button", { class: "icon-btn", disabled: month >= todayISO().slice(0, 7), onclick: () => { month = addDays(month + "-28", 7).slice(0, 7); draw(); } }, icon("right"))),
+        cycCalendar(c, month, (d) => cycDaySheet(c, d, reload)),
+        h("div", { class: "cy-leg" }, leg.map(([k, l]) => h("span", null, h("i", { class: "cy-d " + k }), l)))),
+      h("div", { class: "row2" },
+        h("button", { class: "btn", onclick: () => cycPeriodSheet(c, reload) }, pill ? "Apuntar sangrado" : "Apuntar regla"),
+        h("button", { class: "btn", onclick: () => cycDaySheet(c, todayISO(), reload) }, "Apuntar hoy")),
+      pill ? h("div", { class: "sec-t" }, "Toma") : h("div", { class: "sec-t" }, "Tus ciclos"),
+      pill ? h("div", { class: "cy-kvs" }, p ? kv("Tomadas este blíster", `${p.tomadas_blister} / ${p.de_blister}`) : null, p ? kv("Olvidos (90 días)", String(p.olvidos_90)) : null)
+        : h("div", { class: "cy-kvs" }, kv("Duración media", st.media ? `${fmt(st.media)} días` : "—", st.min && st.max && st.min !== st.max ? `${st.min}–${st.max}` : null),
+          kv("Regla", st.regla_media ? `${fmt(st.regla_media)} días` : "—"), kv("Ciclos apuntados", String(st.ciclos))),
+      c.peso && c.peso.kg != null ? [h("div", { class: "sec-t" }, "Peso"), h("div", { class: "cy-kvs" }, kv("Antes de la regla", `${c.peso.kg > 0 ? "+" : ""}${fmt(c.peso.kg, 1)} kg`, "retención, de media"))] : null,
+      h("div", { class: "note" }, "Los 5 días antes de la regla el peso de la báscula no cuenta para calibrar el gasto: sube por la retención de líquidos."),
+      h("div", { class: "note" }, pill ? "Con la píldora combinada no hay ovulación: no se calculan días fértiles. El sangrado suele llegar en el descanso." : "Las predicciones son orientativas: no sirven como método anticonceptivo."),
+    ].flat().filter(Boolean), null, { titleExtra: h("button", { class: "icon-btn", title: "Ajustes del ciclo", onclick: () => cycSettingsSheet(c, reload) }, icon("gear")) });
+  };
+  draw();
+}
+// Marcar / desmarcar la píldora de hoy (se guarda como su toma, igual que un suplemento)
+async function cycTake(p, undo, d = todayISO()) {
+  if (undo) {
+    const st = await api("GET", "/api/state?date=" + d), es = Object.values(st.meals).flatMap((m) => m.entries).filter((e) => e.food_id === p.id);
+    return act(async () => { for (const e of es) await api("DELETE", "/api/entries/" + e.id); }, "Píldora desmarcada");
+  }
+  const f = await api("GET", "/api/foods/" + p.id), u = (f.units || []).find((x) => String(x.key).startsWith("p:")) || (f.units || [])[0];
+  return act(() => api("POST", "/api/entries", { date: d, food_id: p.id, unit_key: u ? u.key : "x", quantity: 1, meal: "otro", time: d === todayISO() ? nowHHMM() : null }), "Píldora tomada");
+}
+// La ficha de un día: sangrado, síntomas, ánimo, relaciones y pruebas (todo opcional), y una nota
+function cycDaySheet(c, d, done) {
+  const x = c.dias[d] || {}, v = { flow: x.flow || null, symptoms: new Set(x.symptoms || []), mood: x.mood || null, sex: x.sex || null, test: x.test || null };
+  const note = h("textarea", { class: "input", rows: 2, placeholder: "Nota" }); note.value = x.note || "";
+  const one = (k, opts) => h("div", { class: "chips cy-ch" }, opts.map(([val, l]) => h("button", { type: "button", class: "chip" + (v[k] === val ? " on" : ""), onclick: (e) => { v[k] = v[k] === val ? null : val; draw(); } }, l)));
+  const many = () => h("div", { class: "chips cy-ch" }, c.opciones.sintomas.map(([val, l]) => h("button", { type: "button", class: "chip" + (v.symptoms.has(val) ? " on" : ""), onclick: () => { v.symptoms.has(val) ? v.symptoms.delete(val) : v.symptoms.add(val); draw(); } }, l)));
+  const box = h("div");
+  const draw = () => box.replaceChildren(...[
+    x.salud ? h("div", { class: "note" }, "La regla de este día viene de Apple Salud; si la cambias aquí, manda lo de aquí.") : null,
+    h("div", { class: "sec-t" }, "Sangrado"), one("flow", CY_FLOW),
+    h("div", { class: "sec-t" }, "Síntomas"), many(),
+    h("div", { class: "sec-t" }, "Ánimo"), one("mood", CY_MOOD),
+    c.ajustes.relaciones === "1" ? [h("div", { class: "sec-t" }, "Relaciones"), one("sex", CY_SEX)] : null,
+    h("div", { class: "sec-t" }, "Pruebas"), one("test", CY_TEST),
+    h("div", { class: "sec-t" }, "Nota"), note].flat().filter(Boolean));
+  draw();
+  const sh = sheet(cap1(dateLabel(d, { weekday: "long", day: "numeric", month: "long" })), box,
+    [h("span", { class: "grow" }), h("button", { class: "btn primary", onclick: async () => {
+      try { await api("PUT", "/api/ciclo/dia/" + d, { flow: v.flow, symptoms: [...v.symptoms], mood: v.mood, sex: v.sex, test: v.test, note: note.value }); toast("Guardado"); sh.close(); done && done(); }
+      catch (e) { toast(e.message, { error: true }); } } }, "Guardar")], { key: "cyday" });
+}
+// «Apuntar regla»: cuándo empezó y cuántos días (por defecto tu media); se pueden retocar día a día en el calendario
+function cycPeriodSheet(c, done) {
+  const st = h("input", { class: "input", type: "date", max: todayISO(), value: todayISO() });
+  const n = h("input", { class: "input num", inputMode: "numeric", value: String(Math.round(c.stats.regla_media || 5)) });
+  const sh = sheet(c.metodo === "pildora" ? "Apuntar sangrado" : "Apuntar regla", [h("div", { class: "grid2" }, field("Empezó el", st), field("Días", n)),
+    h("div", { class: "note" }, "Se marcan esos días con sangrado medio (los dos últimos, ligero). Luego puedes cambiar cada día en el calendario.")],
+    [h("span", { class: "grow" }), h("button", { class: "btn primary", onclick: async () => {
+      try { await api("POST", "/api/ciclo/regla", { inicio: st.value, dias: parseInt(n.value) || null }); toast("Apuntada"); sh.close(); done && done(); }
+      catch (e) { toast(e.message, { error: true }); } } }, "Guardar")], { center: true });
+}
+// Ajustes del ciclo: activarlo, el anticonceptivo, la píldora (pauta, blíster, hora) y qué avisos (los enciende «Avisos del ciclo»)
+async function cycSettingsSheet(c, done) {
+  c = c || await api("GET", "/api/ciclo");
+  let sh = null;
+  const save = async (b) => { try { c = await api("PUT", "/api/ciclo/ajustes", b); toast("Guardado"); draw(); done && done(); refresh().catch(() => {}); } catch (e) { toast(e.message, { error: true }); } };
+  const sw = (on, fn) => { const i = h("input", { type: "checkbox", class: "mv-sw", checked: on }); i.addEventListener("change", () => fn(i.checked)); return i; };
+  const row = (label, sub, ctl) => h("label", { class: "set-row" }, h("span", { class: "grow" }, h("b", null, label), sub ? h("span", null, sub) : null), ctl);
+  const draw = () => {
+    const a = c.ajustes, p = c.pildora, pill = c.metodo === "pildora";
+    const pauta = h("select", { class: "set-in", style: { width: "auto" } }, [["21+7", "21 + 7 de descanso"], ["24+4", "24 + 4 de descanso"], ["28+0", "28 seguidas"]].map(([k, l]) => h("option", { value: k, selected: p && p.pauta === k }, l)));
+    pauta.addEventListener("change", () => save({ pauta: pauta.value }));
+    const ini = h("input", { class: "set-in", type: "date", max: todayISO(), value: p && p.estado && p.estado.inicio || (p && p.inicio) || "" });
+    ini.addEventListener("change", () => ini.value && save({ inicio: ini.value }));
+    const hora = h("input", { class: "set-in", type: "time", value: p && p.hora || "" });
+    hora.addEventListener("change", () => save({ hora: hora.value || null }));
+    const regla = h("select", { class: "set-in", style: { width: "auto" } }, [["no", "No"], ["0", "El mismo día"], ["1", "1 día antes"], ["2", "2 días antes"]].map(([k, l]) => h("option", { value: k, selected: a.aviso_regla === k }, l)));
+    regla.addEventListener("change", () => save({ aviso_regla: regla.value }));
+    const body = [
+      h("div", { class: "set-list" }, row("Seguimiento del ciclo", "Solo lo ves tú", sw(c.activo, (v) => save({ on: v ? "1" : "0" })))),
+      c.activo ? [
+        h("div", { class: "sec-t" }, "Anticonceptivo"),
+        h("div", { class: "seg full" }, [["ninguno", "Ninguno"], ["pildora", "Píldora"], ["otro", "Otro"]].map(([k, l]) => h("button", { class: c.metodo === k ? "on" : "", onclick: () => save({ metodo: k }) }, l))),
+        h("div", { class: "note" }, c.metodo === "ninguno" ? "Se prevé la próxima regla con la media de tus ciclos y los días fértiles estimados." : pill ? "Sin días fértiles: con la píldora combinada no hay ovulación." : "DIU, implante, anillo…: solo se apunta el sangrado y los síntomas."),
+        pill ? [h("div", { class: "sec-t" }, "Píldora"), h("div", { class: "set-list" }, row("Pauta", null, pauta), row("Empezó el blíster", "El primer día de este blíster", ini), row("Hora", "Para el aviso", hora))] : null,
+        h("div", { class: "sec-t" }, "Avisos"),
+        h("div", { class: "set-list" },
+          pill ? row("Píldora cada día", "A su hora si no está marcada; en el descanso, el día que empieza y el día antes de volver", sw(a.aviso_pildora === "1", (v) => save({ aviso_pildora: v ? "1" : "0" }))) : null,
+          !pill ? row("Regla prevista", null, regla) : null,
+          !pill ? row("Retraso de la regla", "Si pasan 3 días de la fecha prevista sin apuntarla", sw(a.aviso_retraso === "1", (v) => save({ aviso_retraso: v ? "1" : "0" }))) : null),
+        h("div", { class: "note" }, "Llegan si tienes encendido «Avisos del ciclo» en Perfil → Avisos."),
+        h("div", { class: "sec-t" }, "Al apuntar un día"),
+        h("div", { class: "set-list" }, row("Relaciones", "Para quien busca embarazo o por si hubo una sin protección", sw(a.relaciones === "1", (v) => save({ relaciones: v ? "1" : "0" }))))] : null,
+    ].flat().filter(Boolean);
+    if (sh && sh.el.isConnected) sh.set("Ajustes del ciclo", body, null, {}); else sh = sheet("Ajustes del ciclo", body, null, {});
+  };
+  draw();
+}
+// Hoy: una línea con el ciclo (o la píldora, que se marca aquí) y «Apuntar»
+function cycleBlock(st, closed) {
+  const c = st.ciclo; if (!c) return null;
+  const p = c.pildora, isToday = st.date === st.today;
+  const pseudo = { metodo: c.metodo, pildora: p, prediccion: c.prediccion }, hd = cycHead(pseudo);
+  const right = c.metodo === "pildora" && p && p.toca_hoy && isToday
+    ? h("button", { class: "supp-ck" + (p.tomada ? " on" : ""), title: p.tomada ? "Desmarcar" : "Marcar tomada", onclick: async (e) => { e.stopPropagation(); if (!closed) { await cycTake(p, p.tomada, st.date); } } }, p.tomada ? icon("check") : null)
+    : !closed && isToday ? h("button", { class: "btn sm", onclick: async (e) => { e.stopPropagation(); const cc = await api("GET", "/api/ciclo"); cycDaySheet(cc, st.date, () => refresh().catch(() => {})); } }, c.apuntado ? "Editar" : "Apuntar") : null;
+  const pillDay = c.metodo === "pildora" && p && p.toca_hoy;
+  const sub = (pillDay ? [p.tomada ? "tomada" : p.hora ? "a las " + p.hora : null, hd.right ? `${hd.right[0].toLowerCase()} ${hd.right[1]}` : null]
+    : [hd.right ? `${hd.right[0].toLowerCase()} ${hd.right[1]}` : hd.sub, c.apuntado && c.apuntado.flow && c.apuntado.flow !== "nada" ? "sangrado " + c.apuntado.flow : null]).filter(Boolean).join(" · ");
+  return h("div", { class: "meal cyc-b" }, h("div", { class: "meal-h" }, h("h3", null, "Ciclo"), h("span", { class: "grow" }), h("button", { class: "add-btn", onclick: () => cycleSheet() }, "Ver", icon("right"))),
+    h("div", { class: "list" }, h("div", { class: "item b cyc-it", onclick: () => cycleSheet() }, h("span", { class: "cyc-ic" }, "♀"),
+      h("div", { class: "it-m" }, h("div", { class: "nm" }, h("span", { class: "ell" }, pillDay ? `Píldora · ${hd.big.toLowerCase()} de ${p.estado.on}` : hd.big)), h("div", { class: "sub" }, sub)), right)));
+}
+
+// ---------------------------------------------------------------- alcohol
+// En gramos de alcohol puro (lo que se mide de verdad): el % vol del producto (o lo que estima el agente en lo apuntado a mano)
+function alcoholLine(st) {
+  const a = st.alcohol; if (!a) return null;
+  return h("div", { class: "alc-l" }, h("span", { class: "alc-ic" }, "🍷"), h("div", { class: "grow" }, h("b", null, `Alcohol · ${fmt(a.g)} g`),
+    h("span", { class: "faint" }, a.items.map((x) => `${x.name}${x.cantidad ? " (" + x.cantidad + ")" : ""} ${fmt(x.g)} g`).join(" · ") + ` · ≈ ${fmt(a.kcal)} kcal`)));
+}
+function alcoholSheet(a, R) {
+  const mx = Math.max(...a.dias.map((x) => x.g), 20);
+  const bars = h("div", { class: "pbar-c alc-bars" }, a.dias.map((x) => h("i", { class: x.g ? "" : "z", style: { height: Math.max(x.g ? 6 : 2, 100 * x.g / mx) + "%" },
+    "data-tip": `${dWk(x.fecha)}\nAlcohol | ${x.g ? fmt(x.g) + " g" : "nada"}` })));
+  const cmp = (l, k, f) => { const s0 = a.sin && a.sin[k], c0 = a.con && a.con[k];
+    return h("div", { class: "alc-r" }, h("span", null, l), h("b", { class: "num" }, s0 == null ? "—" : f(s0)), h("b", { class: "num" }, c0 == null ? "—" : f(c0))); };
+  const mins = (m) => hmDur(m), lpm = (v) => fmt(v) + " lpm", ms = (v) => fmt(v) + " ms", pts = (v) => fmt(v);
+  sheet("Alcohol y descanso", [
+    h("div", { class: "kpis k3" }, h("div", { class: "kpi" }, h("div", { class: "l" }, "Por semana"), h("div", { class: "v num" }, fmt(a.por_semana_g) + " g"), h("div", { class: "s" }, "de media")),
+      h("div", { class: "kpi" }, h("div", { class: "l" }, "Días con alcohol"), h("div", { class: "v num" }, String(a.dias_con)), h("div", { class: "s" }, `de ${a.dias.length}`)),
+      h("div", { class: "kpi" }, h("div", { class: "l" }, "Kcal del alcohol"), h("div", { class: "v num" }, fmt(a.kcal)), h("div", { class: "s" }, "7 kcal por gramo"))),
+    h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Cada día"), bars,
+      h("div", { class: "slst-x faint" }, h("span", null, dShort(a.dias[0].fecha)), h("span", null, dShort(a.dias[a.dias.length - 1].fecha)))),
+    a.con && a.sin ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Esa noche"),
+      h("div", { class: "alc-r alc-h" }, h("span"), h("span", null, `Sin alcohol (${a.sin.noches})`), h("span", null, `Con alcohol (${a.con.noches})`)),
+      cmp("Sueño", "dormido_min", mins), cmp("Te duermes", "acostarse", (v) => v), cmp("Pulso dormido", "fc", lpm), cmp("HRV", "hrv", ms), cmp("Recuperación", "recuperacion", pts),
+      h("div", { class: "hrb-st" }, "Según cuánto"),
+      h("div", { class: "alc-r alc-h" }, h("span"), h("span", null, "Noches"), h("span", null, "Sueño · recuperación")),
+      a.por_cantidad.map((x) => h("div", { class: "alc-r" }, h("span", null, x.rango), h("b", { class: "num" }, String(x.noches)), h("b", { class: "num" }, x.noches ? `${hmDur(x.dormido_min)} · ${x.recuperacion != null ? fmt(x.recuperacion) : "—"}` : "—"))))
+      : h("div", { class: "note" }, "Con noches del reloj con y sin alcohol, aquí sale cómo duermes y te recuperas después de beber."),
+    h("div", { class: "note" }, "Gramos de alcohol puro: una caña (200 ml al 5 %) son unos 8 g, una copa de vino unos 12 g y un cubata unos 16–22 g. La noche de cada día es la que acaba a la mañana siguiente."),
+  ], null, { sub: R ? R.label : "" });
 }

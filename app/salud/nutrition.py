@@ -225,3 +225,47 @@ def compute(conn, food_id, unit_key, quantity, depth=0):
         snap["servings"] = food["recipe_servings"]
         snap["cooked_weight_g"] = food["recipe_cooked_weight_g"]
     return n, o["quality"], label, snap
+
+
+# ------------------------------------------------------------------ alcohol ---
+# Gramos de alcohol puro = ml × % vol / 100 × 0,789 (densidad del etanol). Una caña (200 ml al 5 %) ≈ 8 g; un cubata
+# (50–70 ml de un licor al 40 %) ≈ 16–22 g. Se calcula al momento con el % vol del producto, así vale para lo ya apuntado.
+ETHANOL = 0.789
+
+
+def alcohol_ids(conn):
+    """Productos con alcohol y recetas que los llevan (a cualquier profundidad)."""
+    ids = {r[0] for r in conn.execute("SELECT id FROM foods WHERE alcohol_pct > 0")}
+    while True:
+        more = {r[0] for r in conn.execute("SELECT DISTINCT recipe_id FROM recipe_items WHERE food_id IN (%s)" % ",".join(map(str, ids)))} - ids if ids else set()
+        if not more:
+            return ids
+        ids |= more
+
+
+def alcohol_of(conn, food_id, unit_key, quantity, depth=0):
+    """Gramos de alcohol de esa cantidad (0 si no lleva; None si no se puede saber el volumen)."""
+    if depth > 4 or not quantity:
+        return 0.0
+    food = get_food(conn, food_id)
+    if food["kind"] == "receta":
+        tot = 0.0
+        for it in recipe_items(conn, food_id):
+            g = alcohol_of(conn, it["food_id"], it["unit_key"], it["quantity"], depth + 1)
+            tot += g or 0
+        if unit_key == "rac" and food["recipe_servings"]:
+            return tot / food["recipe_servings"] * quantity
+        if unit_key == "g" and food["recipe_cooked_weight_g"]:
+            return tot / food["recipe_cooked_weight_g"] * quantity
+        return tot * quantity
+    pct = food.get("alcohol_pct") or 0
+    if pct <= 0:
+        return 0.0
+    if unit_key in ("g", "ml"):
+        ml = quantity
+    elif str(unit_key).startswith("p:"):
+        p = conn.execute("SELECT amount, unit FROM portions WHERE id=?", (int(unit_key[2:]),)).fetchone()
+        ml = p["amount"] * quantity if p and p["amount"] and p["unit"] in ("g", "ml") else None
+    else:
+        ml = None
+    return None if ml is None else ml * pct / 100 * ETHANOL

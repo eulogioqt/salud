@@ -765,6 +765,50 @@ class TestMiFitnessEnAppleSalud(Base):
         self.assertTrue(n_["sin_fases"]); self.assertEqual(n_["dormido_min"], 428); self.assertIsNone(n_["fc"])
 
 
+class TestAlcoholYCiclo(Base):
+    def test_alcohol(self):
+        f = core.create_food(self.conn, {"name": "Cerveza", "status": "etiqueta", "alcohol_pct": 5,
+                                         "portions": [{"label": "100 ml", "amount": 100, "unit": "ml", "kcal": 42, "protein_g": 0.3, "carbs_g": 3.5, "fat_g": 0, "quality": "etiqueta", "is_default": True},
+                                                      {"label": "1 lata", "amount": 330, "unit": "ml", "kcal": 139, "protein_g": 1, "carbs_g": 11.6, "fat_g": 0, "quality": "etiqueta"}]}, "web")
+        lata = [u for u in f["units"] if u["label"] == "1 lata"][0]["key"]
+        core.add_entry(self.conn, {"date": "2026-11-14", "meal": "cena", "food_id": f["id"], "unit_key": lata, "quantity": 2}, "web")
+        core.add_estimate(self.conn, {"date": "2026-11-14", "meal": "otro", "name": "Cubata de whisky", "kcal": 220, "alcohol_g": 19}, "web")
+        a = core.day_alcohol(self.conn, "2026-11-14")
+        self.assertAlmostEqual(a["g"], round(2 * 330 * 0.05 * 0.789, 1) + 19, places=0)
+        self.assertEqual(len(a["items"]), 2)
+        self.assertEqual(core.alcohol_by_day(self.conn, "2026-11-01", "2026-11-30"), {"2026-11-14": a["g"]})
+        core.update_food(self.conn, f["id"], {"alcohol_pct": None}, "web")  # sin % vol deja de contar
+        self.assertEqual(core.day_alcohol(self.conn, "2026-11-14")["g"], 19)
+
+    def test_ciclo_sin_anticonceptivo(self):
+        from salud import ciclo as CY
+        core.update_settings(self.conn, {"sexo": "M"}, "web")
+        self.assertTrue(CY.cfg(self.conn)["activo"])
+        for s0 in ("2026-08-04", "2026-09-01", "2026-09-29", "2026-10-27"):
+            CY.set_period(self.conn, s0, 5, "web")
+        st = CY.stats(self.conn)
+        self.assertEqual(st["media"], 28); self.assertEqual(st["regla_media"], 5); self.assertFalse(st["irregular"])
+        pr = CY.predict(self.conn, "2026-11-10")
+        self.assertEqual(pr["proxima"], "2026-11-24"); self.assertEqual(pr["dia"], 15); self.assertEqual(pr["ovulacion"], "2026-11-10")
+        self.assertEqual(pr["fase"], "fertil")
+        self.assertIn("2026-11-20", CY.retention_days(self.conn, "2026-11-01", "2026-11-30"))
+        self.assertEqual(CY.predict(self.conn, "2026-11-28")["retraso"], 4)
+        CY.set_day(self.conn, "2026-11-12", {"symptoms": ["dolor", "x"], "mood": "bien"}, "web")
+        self.assertEqual(CY.days(self.conn, "2026-11-12", "2026-11-12")["2026-11-12"]["symptoms"], ["dolor"])
+
+    def test_ciclo_pildora(self):
+        from salud import ciclo as CY
+        core.update_settings(self.conn, {"sexo": "M"}, "web")
+        CY.save_settings(self.conn, {"metodo": "pildora", "pauta": "21+7", "inicio": "2026-11-01", "hora": "22:00"}, "web")
+        p = CY.pill(self.conn)
+        self.assertEqual((p["supp_cycle"], p["supp_cycle_start"], p["supp_time"]), ("21+7", "2026-11-01", "22:00"))
+        s = CY.pill_state(p, "2026-11-23")
+        self.assertTrue(s["descanso"]); self.assertEqual(s["dia"], 23); self.assertEqual(s["siguiente"], "2026-11-29")
+        self.assertIn("2026-11-21", CY.retention_days(self.conn, "2026-11-01", "2026-11-30"))
+        CY.save_settings(self.conn, {"metodo": "ninguno"}, "web")
+        self.assertIsNone(CY.pill(self.conn))  # sin píldora: oculta (no avisa ni sale en suplementos)
+
+
 class TestSuplementos(Base):
     def test_cuando_toca(self):
         from salud import supp_catalog as SC

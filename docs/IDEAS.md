@@ -9,7 +9,9 @@ Ahora el día va de 00:00 a 00:00. La comida de madrugada va al día que sigue a
 - Los datos de sueño del iPhone (Conduit manda `SleepAnalysis`) servirían para Raquel. El Android de Eulogio no manda sueño.
 
 ## Ciclo (menstruación y píldora)
-Tarjeta en Evolución (y su resumen en Hoy) con su ficha. **Activado por defecto en las mujeres** (sexo F del perfil), con opción de quitarlo en Ajustes; **oculto en los hombres**.
+**Hecho (3 dic):** tarjeta en Evolución y bloque en Hoy, ficha con calendario, apuntar el día (sangrado, síntomas, ánimo, relaciones, pruebas), predicción de la regla y días fértiles, píldora (pauta, blíster, «Tomada», avisos del descanso), avisos de regla prevista y retraso, ajustes en Ajustes → Ciclo, el peso de los 5 días antes de la regla fuera de la calibración y la regla de Apple Salud. Lo que queda abajo como idea: fases en las gráficas, gasto en la fase lútea y estadísticas por fase.
+
+Tarjeta en Evolución (y su resumen en Hoy) con su ficha. **Activado por defecto en las mujeres** (sexo M del perfil), con opción de quitarlo en Ajustes; **oculto en los hombres**.
 
 Lo que hacen las apps de referencia (Apple Salud «Seguimiento del ciclo», Clue, Flo) y nos sirve:
 - **Registro del día** (un toque, como el 🎉): regla sí/no y flujo (manchado, poco, normal, mucho); síntomas (dolor, hinchazón, cabeza, acné, sensibilidad en el pecho, antojos, sueño, energía, ánimo). Opcionales: temperatura basal, test de ovulación.

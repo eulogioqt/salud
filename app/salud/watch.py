@@ -651,3 +651,36 @@ def sleep_avg7(conn, d):
     bed = lambda n: (lambda v: v + 1440 if v < 720 else v)(int(n["inicio"][:2]) * 60 + int(n["inicio"][3:]))
     return {"noches": len(ns), "inicio_min": m(bed), "dormido_min": m(lambda n: n["dormido_min"]), "deep": m(lambda n: n["fases_min"].get("deep")),
             "rem": m(lambda n: n["fases_min"].get("rem")), "despertares": m(lambda n: n.get("despertares_largos")), "fc": m(lambda n: (n["fc"] or {}).get("media"))}
+
+
+def alcohol_rest(conn, days=30, end=None):
+    """Alcohol y descanso: gramos por día del periodo y cómo fueron las noches después de beber frente a las demás
+    (sueño, hora de dormirte, pulso dormido, HRV y recuperación), también por cantidad: hasta 20 g (≈ 2 cañas), 20–50 g y más."""
+    from .core import today, shift, alcohol_by_day
+    t = end or today()
+    a = shift(t, -(days - 1))
+    alc = alcohol_by_day(conn, a, t)
+    rec = {x["fecha"]: x["puntos"] for x in recovery_range(conn, days + 1, shift(t, 1))["dias"]}
+    nights = []
+    for i in range(days):
+        d = shift(a, i)
+        n = sleep_night(conn, shift(d, 1))  # la noche de ese día es la que acaba a la mañana siguiente
+        if not n:
+            continue
+        bed = int(n["inicio"][:2]) * 60 + int(n["inicio"][3:])
+        nights.append({"fecha": d, "g": alc.get(d, 0), "dormido": n["dormido_min"], "acostarse": bed + 1440 if bed < 720 else bed,
+                       "fc": (n["fc"] or {}).get("media"), "hrv": (n["hrv"] or {}).get("media"), "rec": rec.get(shift(d, 1)), "puntos": n["puntos"]})
+
+    def grp(xs):
+        if not xs:
+            return None
+        av = lambda k: (lambda v: round(sum(v) / len(v), 1) if v else None)([x[k] for x in xs if x[k] is not None])
+        b = av("acostarse")
+        return {"noches": len(xs), "dormido_min": av("dormido"), "acostarse": None if b is None else "%02d:%02d" % (int(b // 60) % 24, int(b % 60)),
+                "acostarse_min": b, "fc": av("fc"), "hrv": av("hrv"), "recuperacion": av("rec"), "puntos": av("puntos")}
+    bands = [("hasta 20 g", 0.1, 20), ("20–50 g", 20, 50), ("más de 50 g", 50, 10 ** 6)]
+    tot = sum(alc.values())
+    return {"dias": [{"fecha": shift(a, i), "g": alc.get(shift(a, i), 0)} for i in range(days)], "total_g": round(tot, 1),
+            "dias_con": len(alc), "por_semana_g": round(tot / days * 7, 1), "kcal": round(tot * 7), "max": max(alc.items(), key=lambda x: x[1]) if alc else None,
+            "sin": grp([x for x in nights if not x["g"]]), "con": grp([x for x in nights if x["g"]]),
+            "por_cantidad": [{"rango": l, **(grp([x for x in nights if lo <= x["g"] < hi]) or {"noches": 0})} for l, lo, hi in bands]}

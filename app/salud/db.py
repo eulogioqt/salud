@@ -384,6 +384,12 @@ MIGRATIONS = [
     CREATE TABLE push_subs(endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, ua TEXT, created_at TEXT);
     CREATE TABLE push_log(key TEXT PRIMARY KEY, ts TEXT);
     """,
+    # v25 — alcohol (% vol de cada bebida y gramos de las comidas a mano) y ciclo (lo apuntado cada día)
+    """
+    ALTER TABLE foods ADD COLUMN alcohol_pct REAL;
+    ALTER TABLE entries ADD COLUMN alcohol_g REAL;
+    CREATE TABLE cycle_days(date TEXT PRIMARY KEY, flow TEXT, symptoms TEXT, mood TEXT, sex TEXT, test TEXT, note TEXT, updated_at TEXT);
+    """,
 ]
 
 

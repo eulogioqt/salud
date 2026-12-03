@@ -90,7 +90,7 @@ def to_hc(payload, since=None):
                 out.setdefault("sleep", []).append({"start_time": _iso(start), "end_time": _iso(end), "stage": SLEEP.get(_cat(s), _cat(s)),
                                                     "origin": _origin(src), "metadata": {"id": s.get("uuid")}})
             elif t == "HKCategoryTypeIdentifierMenstrualFlow":
-                out.setdefault("menstruation_flow", []).append({"start_time": _iso(start), "flow": FLOW.get(_cat(s), _cat(s)), "origin": _origin(src),
+                out.setdefault("menstruation_flow", []).append({"start_time": _iso(start), "flow": FLOW.get(_cat(s), _cat(s)), "flow_n": _cat(s) if isinstance(_cat(s), int) else None, "origin": _origin(src),
                                                                 "metadata": {"id": s.get("uuid")}})
             elif t == "HKWorkoutTypeIdentifier":
                 w = s.get("workout") or {}
@@ -101,7 +101,8 @@ def to_hc(payload, since=None):
 
 
 # Conduit manda la fase del sueño por su nombre (category.valueName), no por el número
-CAT_NAME = {"inbed": 0, "asleep": 1, "asleepunspecified": 1, "awake": 2, "asleepcore": 3, "asleepdeep": 4, "asleeprem": 5}
+CAT_NAME = {"inbed": 0, "asleep": 1, "asleepunspecified": 1, "awake": 2, "asleepcore": 3, "asleepdeep": 4, "asleeprem": 5,
+            "unspecified": 1, "light": 2, "medium": 3, "heavy": 4, "none": 5}  # (las cinco últimas: flujo de la regla)
 
 
 def _cat(s):

@@ -91,7 +91,7 @@ def _fh(a, argv):
 
 def _edit_argv(a):
     """Editar entrada: lo normal por la CLI (entiende las unidades); si toca valores de una estimación, por la API."""
-    est = {"nombre": "name", "cantidad_texto": "unit_label", "kcal": "kcal", "proteina_g": "protein_g", "carbohidratos_g": "carbs_g", "grasa_g": "fat_g", "kcal_min": "kcal_min", "kcal_max": "kcal_max", "exacto": "exacto"}
+    est = {"nombre": "name", "cantidad_texto": "unit_label", "alcohol_g": "alcohol_g", "kcal": "kcal", "proteina_g": "protein_g", "carbohidratos_g": "carbs_g", "grasa_g": "fat_g", "kcal_min": "kcal_min", "kcal_max": "kcal_max", "exacto": "exacto"}
     if any(a.get(k) is not None for k in est):
         body = {v: a[k] for k, v in est.items() if a.get(k) is not None}
         for k, v in (("comida", "meal"), ("hora", "time"), ("nota", "note")):
@@ -206,6 +206,13 @@ TOOLS = [
     ("leer_contexto", "Notas personales de la persona: objetivos, perfil, cómo quiere usarlo y estilo de respuesta. Llámala al empezar "
      "(y si tienes herramientas de Hevy, llama también a `hevy_en_el_agente`).",
      _o({}), lambda a: ["contexto"], True),
+    ("ciclo", "Ciclo menstrual (solo si la persona lo tiene activado): sin argumentos devuelve el día del ciclo, la próxima regla prevista o el estado de la píldora y lo apuntado. "
+     "Para apuntar un día: `fecha` y lo que haya: `sangrado` (nada, manchado, ligero, medio, abundante), `sintomas` (dolor, hinchazon, cabeza, cansancio, antojos, acne, pecho), "
+     "`animo` (bien, irritable, triste, ansiosa), `nota`. Con `regla_desde` apunta que le bajó la regla ese día (rellena los días de su duración media). Es un tema sensible: solo lo que te diga ella.",
+     _o({"fecha": FECHA, "sangrado": U, "sintomas": {"type": "array", "items": U}, "animo": U, "nota": U, "regla_desde": FECHA}, []),
+     lambda a: (["api", "POST", "/api/ciclo/regla", json.dumps({"inicio": a["regla_desde"]})] if a.get("regla_desde") else
+                ["api", "PUT", "/api/ciclo/dia/" + (a.get("fecha") or _hoy()), json.dumps({"flow": a.get("sangrado"), "symptoms": a.get("sintomas") or [], "mood": a.get("animo"), "note": a.get("nota")})]
+                if any(a.get(k) for k in ("sangrado", "sintomas", "animo", "nota")) else ["api", "GET", "/api/ciclo"]), False),
     ("dia_de_fiesta", "Marca (o desmarca) un día como día de fiesta («hoy salgo», «ayer salí»): así salen sus suplementos de fiesta (p. ej. la B12: una antes de salir y otra al volver, las dos en ese día) y queda marcado en el historial.",
      _o({"fecha": FECHA, "fiesta": {"type": "boolean"}}, ["fiesta"]),
      lambda a: ["api", "PUT", "/api/days/" + (a.get("fecha") or _hoy()), json.dumps({"fiesta": bool(a["fiesta"])})], False),
@@ -234,18 +241,19 @@ TOOLS = [
     ("estimar_comida", "Estimación de UN plato o UNA bebida (no de la comida entera: llámala una vez por cada cosa) con kcal y macros (del total de esa cantidad) y rango (min–max kcal). "
      "Como lo apuntaría una persona: `descripcion` = qué es, corto y genérico como en una carta («Ensaladilla rusa», «Cubata de whisky», «Montadito de lomo»), sin cantidades ni marcas de dentro ni sitio; "
      "`cantidad` = cuánto, en palabras («media ración», «2 cubalitros», «1 unidad», «~150 g»); `nota` = solo lo que no dicen el nombre ni la cantidad (ingredientes, sitio), y casi siempre vacía. "
+     "Si es una bebida con alcohol, pon `alcohol_g` = gramos de alcohol puro del total (ml × % vol / 100 × 0,789: una caña de 200 ml al 5 % ≈ 8 g, un cubata con 60 ml de licor al 40 % ≈ 19 g). "
      "Es lo que en la web se llama «A mano» (sin producto guardado): comida fuera, algo sin marca, o algo suelto que no merece producto. Si los valores son REALES "
      "(etiqueta, web del fabricante: un Raffaello, una chocolatina concreta que buscaste) pon `exacto`=true y `fuente` («Web de Ferrero»), sin rango: no sale como estimado. Si la persona lo come a menudo, mejor créalo como producto.",
      _o({"descripcion": U, "cantidad": U, "kcal": N, "proteina_g": N, "carbohidratos_g": N, "grasa_g": N, "kcal_min": N, "kcal_max": N,
-         "comida": COMIDA, "nota": U, "fecha": FECHA, "hora": HORA, "exacto": {"type": "boolean"}, "fuente": U}, ["descripcion", "kcal", "comida"]),
+         "comida": COMIDA, "nota": U, "fecha": FECHA, "hora": HORA, "exacto": {"type": "boolean"}, "fuente": U, "alcohol_g": N}, ["descripcion", "kcal", "comida"]),
      lambda a: _fh(a, ["estimar", a["descripcion"], "--kcal", str(a["kcal"]), "-c", a["comida"]]
                    + sum([[f, str(a[k])] for f, k in (("--p", "proteina_g"), ("--ch", "carbohidratos_g"), ("--g", "grasa_g"),
-                                                       ("--min", "kcal_min"), ("--max", "kcal_max"), ("--nota", "nota"), ("--cantidad", "cantidad"), ("--fuente", "fuente")) if a.get(k) is not None], [])
+                                                       ("--min", "kcal_min"), ("--max", "kcal_max"), ("--nota", "nota"), ("--cantidad", "cantidad"), ("--fuente", "fuente"), ("--alcohol", "alcohol_g")) if a.get(k) is not None], [])
                    + (["--exacto"] if a.get("exacto") else [])), False),
     ("editar_entrada", "Corrige una entrada del día (id de ver_dia) EN SU SITIO: cantidad, unidad, comida, hora, nota o si la cantidad es a ojo; "
      "y en las estimaciones (comida fuera) también nombre, cantidad en palabras (`cantidad_texto`: «2 cubalitros»), kcal, macros y rango. Para corregir algo, edita la entrada: nunca añadas otra para compensar.",
      _o({"id": I, "cantidad": N, "unidad": U, "comida": COMIDA, "hora": HORA, "nota": U, "cantidad_estimada": {"type": "boolean"},
-         "nombre": U, "cantidad_texto": U, "kcal": N, "proteina_g": N, "carbohidratos_g": N, "grasa_g": N, "kcal_min": N, "kcal_max": N, "exacto": {"type": "boolean"}}, ["id"]),
+         "nombre": U, "cantidad_texto": U, "kcal": N, "proteina_g": N, "carbohidratos_g": N, "grasa_g": N, "kcal_min": N, "kcal_max": N, "exacto": {"type": "boolean"}, "alcohol_g": N}, ["id"]),
      lambda a: _edit_argv(a), False),
     ("borrar_entrada", "Quita una entrada del día (reversible con restaurar_entrada).", _o({"id": I}, ["id"]), lambda a: ["del", str(a["id"])], False),
     ("restaurar_entrada", "Recupera una entrada borrada.", _o({"id": I}, ["id"]), lambda a: ["undo", str(a["id"])], False),

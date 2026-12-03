@@ -54,6 +54,7 @@ DEFAULT_SETTINGS = {
     "cal_pasos_factor": ("1", "Multiplica las kcal de los pasos"),
     "cal_ejercicio_factor": ("1", "Multiplica las kcal de los entrenos"),
     "cal_auto": ("1", "1 = la calibración se ajusta sola cada semana con tus datos"),
+    "fc_max": ("", "FC máxima (lpm) para las zonas; vacía = 220 − edad, como Zepp"),
 }
 CAL_DEFAULTS = {"cal_ajuste_kcal": "0", "cal_pasos_factor": "1", "cal_ejercicio_factor": "1", "cal_auto": "1",
                 "neat_base_kcal": "150", "kcal_por_kg_km": "0.5", "factor_zancada": "0.415", "tef_pct": "0.10"}
@@ -330,8 +331,10 @@ def update_settings(conn, data, source="web"):
                 v = str(v or "").strip().upper()[:1]
                 if v not in ("", "H", "M"):
                     raise ValidationError("Sexo: H (hombre) o M (mujer)")
-            elif k in ("altura_cm", "edad", "peso_estimado_kg") and v in (None, ""):
+            elif k in ("altura_cm", "edad", "peso_estimado_kg", "fc_max") and v in (None, ""):
                 v = ""
+            elif k == "fc_max":
+                _num(v, "FC máxima", 120, 230, allow_none=False)
             elif k == "cal_ajuste_kcal":
                 _num(v, k, -1000, 1000, allow_none=False)
             elif k in ("cal_pasos_factor", "cal_ejercicio_factor"):
@@ -702,6 +705,8 @@ def create_food(conn, data, source="web"):
              _auto_reviewed(conn, data, source), ts(), ts()))
         fid = cur.lastrowid
         set_supp_schedule(conn, fid, data, source)
+        if data.get("alcohol_pct") not in (None, ""):
+            conn.execute("UPDATE foods SET alcohol_pct=? WHERE id=?", (_num(data["alcohol_pct"], "alcohol (% vol)", 0, 100), fid))
         for i, v in enumerate(vals):
             pc = conn.execute(
                 "INSERT INTO portions(food_id,label,amount,unit,kcal,protein_g,carbs_g,fat_g,quality,source_type,note,is_default,sort) "
@@ -727,6 +732,9 @@ def update_food(conn, food_id, data, source="web", apply_open_days=True):
                 v = 1 if v else 0
             sets.append("%s=?" % k)
             args.append(v)
+    if "alcohol_pct" in data:  # % vol de una bebida (vacío = sin alcohol)
+        sets.append("alcohol_pct=?")
+        args.append(None if data["alcohol_pct"] in (None, "") else _num(data["alcohol_pct"], "alcohol (% vol)", 0, 100))
     if f["kind"] == "receta":
         for k in ("recipe_servings", "recipe_cooked_weight_g"):
             if k in data:
@@ -1115,12 +1123,12 @@ def add_estimate(conn, data, source="web"):
         _ensure_day(conn, d)
         cur = conn.execute(
             "INSERT INTO entries(date,meal,time,sort,name,kind,unit_label,quantity,factor,kcal,protein_g,carbs_g,fat_g,"
-            "missing,kcal_min,kcal_max,quality,note,snapshot,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,'estimacion',?,1,1,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "missing,kcal_min,kcal_max,quality,note,snapshot,created_at,updated_at,alcohol_g) "
+            "VALUES(?,?,?,?,?,'estimacion',?,1,1,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (d, meal, _time(data.get("time")), _next_sort(conn, d, meal), name, (data.get("unit_label") or "").strip() or "ración estimada",
              kcal, p, c, f, json.dumps(nu["missing"]), kmin, kmax, qual, data.get("note"),
              json.dumps({"tipo": "estimacion", "descripcion": name, "nota": data.get("note"), "fuente": data.get("source")}, ensure_ascii=False),
-             ts(), ts()))
+             ts(), ts(), _num(data.get("alcohol_g"), "gramos de alcohol", 0, 1000)))
     return entry_out(get_entry(conn, cur.lastrowid))
 
 
@@ -1165,6 +1173,8 @@ def update_entry(conn, eid, data, source="web"):
                     sets += ["kcal_min=NULL", "kcal_max=NULL"]
             if "unit_label" in data:  # cantidad en palabras: «2 cubalitros», «media ración»
                 sets.append("unit_label=?"); args.append((data["unit_label"] or "").strip() or "ración estimada")
+            if "alcohol_g" in data:  # gramos de alcohol puro de esa bebida (lo estima el agente)
+                sets.append("alcohol_g=?"); args.append(_num(data["alcohol_g"], "gramos de alcohol", 0, 1000) if data["alcohol_g"] not in (None, "") else None)
             sets.append("missing=?"); args.append(json.dumps(N.nutr(**vals)["missing"]))
         if sets:
             conn.execute("UPDATE entries SET %s, updated_at=? WHERE id=?" % ", ".join(sets), args + [ts(), eid])
@@ -1225,6 +1235,46 @@ def day_entries(conn, d):
         "SELECT * FROM entries WHERE date=? AND deleted_at IS NULL ORDER BY "
         "CASE meal WHEN 'desayuno' THEN 1 WHEN 'almuerzo' THEN 2 WHEN 'merienda' THEN 3 WHEN 'cena' THEN 4 ELSE 5 END, "
         "COALESCE(time,'99'), sort, id", (d,)))]
+
+
+def entry_alcohol(conn, e, ids=None):
+    """Gramos de alcohol de una entrada: los que puso el agente (comida a mano) o los de su producto o receta."""
+    if e.get("alcohol_g") is not None:
+        return e["alcohol_g"]
+    ids = N.alcohol_ids(conn) if ids is None else ids
+    if e.get("food_id") in ids and e.get("unit_key"):
+        try:
+            return N.alcohol_of(conn, e["food_id"], e["unit_key"], e["quantity"])
+        except Exception:
+            return None
+    return 0.0
+
+
+def day_alcohol(conn, d, entries=None):
+    """Alcohol del día: total en gramos y cada bebida (None si no hay)."""
+    ids = N.alcohol_ids(conn)
+    items = []
+    for e in entries if entries is not None else day_entries(conn, d):
+        g = entry_alcohol(conn, e, ids)
+        if g:
+            items.append({"id": e["id"], "name": e["name"], "cantidad": e.get("unit_label"), "g": round(g, 1)})
+    if not items:
+        return None
+    return {"g": round(sum(x["g"] for x in items), 1), "items": items, "kcal": round(sum(x["g"] for x in items) * 7)}
+
+
+def alcohol_by_day(conn, a, b):
+    """{fecha: gramos} de los días con alcohol entre a y b."""
+    ids = N.alcohol_ids(conn)
+    q = "SELECT * FROM entries WHERE date>=? AND date<=? AND deleted_at IS NULL AND (alcohol_g > 0"
+    if ids:
+        q += " OR food_id IN (%s)" % ",".join(map(str, ids))
+    out = {}
+    for e in rows(conn.execute(q + ")", (a, b))):
+        g = entry_alcohol(conn, e, ids)
+        if g:
+            out[e["date"]] = out.get(e["date"], 0) + g
+    return {d: round(v, 1) for d, v in out.items()}
 
 
 def update_day(conn, d, data, source="web"):
@@ -1543,8 +1593,23 @@ def day_state(conn, d=None):
         "weight_est_fit": day["weight_kg"] is None and any(k > d for k in weights_between(conn, d, "9999-12-31")),
         "approx_kcal": round(sum(e["kcal"] or 0 for e in entries if e["quality"] not in ("etiqueta", "historico"))),
         "entry_count": len(entries), "open_days": open_days(conn), "today_entry_count": len(entries) if d == today() else conn.execute("SELECT COUNT(*) FROM entries WHERE date=? AND deleted_at IS NULL", (today(),)).fetchone()[0], "closure": closure, "closure_count": n_closures, "rev": rev(conn),
+        "alcohol": day_alcohol(conn, d, entries), "ciclo": _cycle_brief(conn, d),
         "steps_hours": steps_hours(conn, d), "supplements": supplements(conn, d), "supplements_taken": supplements_taken(conn, d), "supplements_counts": supplements_counts(conn, d), "party": bool(day.get("party")) if isinstance(day, dict) else False, "sessions": hc_sessions(conn, d), "sleep": _sleep_brief(conn, d), "neat_hint": _neat_hint(conn, d, en), "neat_levels": [{"key": k, "label": l, "kcal": v, "kcal_adj": round(v * (en.get("neat_factor") or 1))} for k, l, v in NEAT_LEVELS],
     }
+
+
+def _cycle_brief(conn, d):
+    """Lo del ciclo para Hoy (None si no está activado)."""
+    from . import ciclo as CY
+    try:
+        c = CY.cfg(conn)
+        if not c["activo"]:
+            return None
+        sm = CY.summary(conn, d, d, d)
+        return {"metodo": sm["metodo"], "prediccion": sm.get("prediccion"), "pildora": sm.get("pildora"), "apuntado": sm.get("hoy_apuntado"),
+                "relaciones": sm["ajustes"]["relaciones"] == "1"}
+    except Exception:
+        return None
 
 
 def _fmt(x, nd=0):
@@ -1826,6 +1891,8 @@ def calibration(conn, days=56, apply=True):
     b = today()
     a0 = shift(b, -(days - 1))
     rows = []
+    from . import ciclo as CY
+    retain = CY.retention_days(conn, a0, b)  # los días antes de la regla el peso sube por retención: no cuentan
     for d in daterange(a0, b):
         day = get_day_row(conn, d)
         ents = day_entries(conn, d)
@@ -1833,7 +1900,7 @@ def calibration(conn, days=56, apply=True):
         ok = bool(ents) and tot["kcal"] is not None and "kcal" not in tot["missing"] and day.get("status") == "cerrado"
         en = energy(conn, d, tot["kcal"], day, raw=True) if ok else None
         ok = ok and en is not None and en["complete"]
-        rows.append({"date": d, "ok": ok, "kcal": tot["kcal"], "w": day["weight_kg"],
+        rows.append({"date": d, "ok": ok, "kcal": tot["kcal"], "w": None if d in retain else day["weight_kg"],
                      "model": en and en["total"], "steps": en and (en["steps_kcal_raw"] or 0), "ex": en and en["exercise_kcal_raw"]})
     # tramos de días seguidos con comida completa; el peso de la mañana del día t refleja lo comido hasta t−1
     obs, seg, cum = [], -1, None

@@ -187,6 +187,7 @@ def main(argv=None):
     p.add_argument("--fecha"); p.add_argument("--nota"); p.add_argument("--cantidad", help="en palabras: «2 cubalitros», «media ración»")
     p.add_argument("--exacto", action="store_true", help="valores reales (etiqueta o web del fabricante), no estimados")
     p.add_argument("--fuente", help="de dónde salen los valores exactos: «Etiqueta», «Web de Ferrero»…")
+    p.add_argument("--alcohol", type=float, help="gramos de alcohol puro (bebidas)")
     p = sp.add_parser("edit", help="Editar entrada"); p.add_argument("id", type=int)
     p.add_argument("--cantidad", type=float); p.add_argument("--unidad"); p.add_argument("-c", "--comida"); p.add_argument("--hora")
     p.add_argument("--kcal", type=float); p.add_argument("--p", type=float); p.add_argument("--ch", type=float); p.add_argument("--g", type=float)
@@ -313,7 +314,7 @@ def main(argv=None):
         e = call("POST", "/api/entries", {"estimate": True, "date": d, "meal": a.comida, "time": a.hora, "name": a.nombre,
                                           "kcal": a.kcal, "protein_g": a.p, "carbs_g": a.ch, "fat_g": a.g,
                                           "kcal_min": a.min, "kcal_max": a.max, "note": a.nota, "unit_label": a.cantidad,
-                                          "exacto": a.exacto, "source": a.fuente})
+                                          "exacto": a.exacto, "source": a.fuente, "alcohol_g": a.alcohol})
         print("%s [%d] %s · %s" % ("Apunte (valores exactos)" if a.exacto else "Estimación", e["id"], e["name"], macro_line(e)))
     elif c == "edit":
         body = {}

@@ -624,6 +624,38 @@ def _recovery(c, q, b, s):
     return W.recovery_range(c, int(q.get("dias") or 30), q.get("hasta") or None)
 
 
+@route("GET", r"/api/alcohol")
+def _alcohol(c, q, b, s):
+    from . import watch as W
+    return W.alcohol_rest(c, int(q.get("dias") or 30), q.get("hasta") or None)
+
+
+# ---- Ciclo: lo de hoy, ajustes, apuntar un día y «apuntar regla»
+@route("GET", r"/api/ciclo")
+def _ciclo(c, q, b, s):
+    from . import ciclo as CY
+    return CY.summary(c, q.get("date") or None, q.get("desde") or None, q.get("hasta") or None)
+
+
+@route("PUT", r"/api/ciclo/ajustes")
+def _ciclo_aj(c, q, b, s):
+    from . import ciclo as CY
+    return CY.save_settings(c, b, s)
+
+
+@route("PUT", r"/api/ciclo/dia/(\d{4}-\d{2}-\d{2})")
+def _ciclo_dia(c, q, b, s, d):
+    from . import ciclo as CY
+    return {"dia": CY.set_day(c, d, b, s), "ciclo": CY.summary(c)}
+
+
+@route("POST", r"/api/ciclo/regla")
+def _ciclo_regla(c, q, b, s):
+    from . import ciclo as CY
+    CY.set_period(c, b.get("inicio"), b.get("dias"), s)
+    return CY.summary(c)
+
+
 @route("GET", r"/api/fc")
 def _fc_range(c, q, b, s):
     from . import watch as W

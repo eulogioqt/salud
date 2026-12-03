@@ -144,7 +144,8 @@ def lookup(q, timeout=10):
     if serving:
         k = serving["amount"] / 100
         serving.update({f: (None if v is None else round(v * k, 1)) for f, v in per100.items()})
-    return {"code": code, "name": name or None, "brand": brand, "quantity": p.get("quantity") or None,
+    alc = _num(n.get("alcohol_100g")) if n.get("alcohol_100g") is not None else _num(n.get("alcohol"))  # % vol
+    return {"code": code, "name": name or None, "brand": brand, "quantity": p.get("quantity") or None, "alcohol_pct": alc if alc and 0 < alc <= 100 else None,
             "unit": unit, "per100": per100, "complete": complete, "serving": serving,
             "image_url": p.get("image_front_url") or p.get("image_url") or None,
             "url": "https://world.openfoodfacts.org/product/%s" % code}

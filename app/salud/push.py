@@ -21,7 +21,7 @@ from .db import rows, ts
 
 # Avisos que hay, con su valor por defecto
 KINDS = {
-    "pildora": ("Píldora", "A su hora, si no está marcada", True),
+    "ciclo": ("Avisos del ciclo", "La píldora, la regla prevista y el retraso: se eligen en Ajustes → Ciclo", True),
     "suplementos": ("Suplementos", "A su hora, si no están marcados", True),
     "entreno": ("Entreno sin subir", "Cuando el reloj detecta uno que no está en Hevy", True),
     "cierre": ("Días sin cerrar", "A las {hora}, uno al día mientras quede alguno", True),
@@ -149,13 +149,16 @@ def unsubscribe(conn, endpoint):
 
 
 def prefs(conn):
-    """Avisos de la persona. «Píldora» solo sale si la tiene (en el ciclo o como suplemento)."""
-    from .core import get_setting, supplements
+    """Avisos de la persona. «Avisos del ciclo» solo sale con el ciclo activado (cuáles, en Ajustes → Ciclo)."""
+    from .core import get_setting
+    from . import ciclo as CY
     cur = json.loads(get_setting(conn, "avisos") or "{}")
-    pill = any(_is_pill(x) for x in supplements(conn)) or (get_setting(conn, "ciclo_metodo") == "pildora")
+    if "ciclo" not in cur and "pildora" in cur:  # antes era «Píldora»
+        cur["ciclo"] = cur["pildora"]
+    on_cycle = CY.cfg(conn)["activo"]
     out = {}
     for k, (t, w, d) in KINDS.items():
-        if k == "pildora" and not pill:
+        if k == "ciclo" and not on_cycle:
             continue
         pa = _params(cur, k)
         out[k] = {"titulo": t, "cuando": w.format(**{x: (_fmt_n(v) if isinstance(v, int) and v >= 1000 else v) for x, v in pa.items()}), "on": bool(cur.get(k, d))}
@@ -222,14 +225,34 @@ def due(conn, now):
     pr = prefs(conn)
     p = {k: v["on"] for k, v in pr.items()}
     aj = {k: v.get("ajustes", {}) for k, v in pr.items()}
-    p.setdefault("pildora", False)
+    from . import ciclo as CY
+    cy = CY.cfg(conn)
+    p["ciclo"] = bool(p.get("ciclo")) and cy["activo"]
     d, hm = now.date().isoformat(), now.strftime("%H:%M")
     out = []
     taken = core.supplements_taken(conn, d)
     for x in core.supplements(conn, d):
-        k = "pildora" if _is_pill(x) else "suplementos"
-        if p.get(k) and x.get("due") and x.get("supp_notify") and x.get("supp_time") and x["supp_time"][:5] <= hm and not taken.get(x["id"]):
-            out.append(("supp:%s:%s" % (x["id"], d), x["name"], "Toca tomarla" if k == "pildora" else "Toca tomarlo", "/"))
+        pill = _is_pill(x)
+        on = (p["ciclo"] and cy["ciclo_metodo"] == "pildora" and cy["ciclo_aviso_pildora"] == "1") if pill else p.get("suplementos")
+        if on and x.get("due") and x.get("supp_notify") and x.get("supp_time") and x["supp_time"][:5] <= hm and not taken.get(x["id"]):
+            out.append(("supp:%s:%s" % (x["id"], d), x["name"], "Toca tomarla" if pill else "Toca tomarlo", "/"))
+    # Ciclo: el descanso de la píldora (el día que empieza y el día antes de volver), la regla prevista y el retraso
+    if p["ciclo"]:
+        if cy["ciclo_metodo"] == "pildora" and cy["ciclo_aviso_pildora"] == "1":
+            pl = CY.pill(conn)
+            st = CY.pill_state(pl, d) if pl else None
+            if st and not st.get("antes") and st["off"] and pl.get("supp_time") and pl["supp_time"][:5] <= hm:
+                if st["dia"] == st["on"] + 1:
+                    out.append(("ciclo:descanso:" + d, "Píldora", "Hoy empieza el descanso: %d días sin tomarla" % st["off"], "/"))
+                elif st["dia"] == st["on"] + st["off"]:
+                    out.append(("ciclo:vuelta:" + d, "Píldora", "Mañana empiezas el blíster nuevo", "/"))
+        elif hm >= "09:00":
+            pr = CY.predict(conn, d)
+            if pr and cy["ciclo_aviso_regla"] in ("0", "1", "2") and pr["en_dias"] == int(cy["ciclo_aviso_regla"]) and not pr["en_regla"]:
+                cuando = {0: "hoy", 1: "mañana", 2: "en 2 días"}[pr["en_dias"]]
+                out.append(("ciclo:regla:" + pr["proxima"], "Regla prevista", "Te bajaría %s (entre el %s y el %s)" % (cuando, int(pr["desde"][8:]), int(pr["hasta"][8:])), "/"))
+            if pr and cy["ciclo_aviso_retraso"] == "1" and pr["retraso"] == 3:
+                out.append(("ciclo:retraso:" + pr["proxima"], "Ciclo", "La regla se retrasa 3 días respecto a lo previsto", "/"))
     if p.get("pasos") and hm >= aj["pasos"]["hora"]:
         st = core.get_day_row(conn, d)
         goal = int(float(core.settings(conn).get("objetivo_pasos") or 8000))
