@@ -2432,6 +2432,11 @@ def steps_compare(conn, d, periodo=7, hour=None):
         m = x.month - 1 + n; y = x.year + m // 12; m = m % 12 + 1
         import calendar
         return x.replace(year=y, month=m, day=min(x.day, calendar.monthrange(y, m)[1]))
+    if isinstance(periodo, str) and not periodo.isdigit():
+        if periodo == "todo":
+            return None
+        periodo = {"semana": 7, "mes": 31, "año": 365}.get(periodo, 31)
+    periodo = int(periodo)
     if periodo <= 7:
         kind, a = "semana", dd - _td(days=dd.weekday()); prev_a = a - _td(days=7)
     elif periodo <= 31:
@@ -2489,7 +2494,7 @@ def steps_stats(conn, d=None, periodo=None):
     from .db import now_local
     hour = now_local().hour if d == today() else None
     return {"date": d, "hours": steps_hours(conn, d), "avg_hours": avg, "avg_days": len(prev), "days": days, "last_received": last,
-            "comparativa": steps_compare(conn, d, int(periodo or 7), hour),
+            "comparativa": steps_compare(conn, d, periodo or 7, hour),
             "goal": goal, "best_hour": {"date": bh["h"][:10], "hour": int(bh["h"][11:13]), "steps": bh["n"]} if bh and bh["n"] else None}
 
 

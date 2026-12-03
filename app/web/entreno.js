@@ -917,39 +917,39 @@ function chg(...c) { c = c.filter(Boolean); return c.length ? h("span", { class:
 // Lo mismo en todas las tarjetas de un entreno (último entreno, lista de entrenos y su ficha):
 // el título (con la duración a la derecha), la descripción y una fila de pastillas: la fecha (gris), rangos, récords y gasto
 const wkDate = (w) => cap1(dateLabel(w.date, { weekday: "short", day: "numeric", month: "short" }).replace(",", "")) + (w.start_time ? " · " + w.start_time : "");
-function wkChips(w, extra) {
-  return h("div", { class: "wk-chips" }, h("span", { class: "wk-date faint" }, tx(wkDate(w))), upsChip(w),
+function wkChips(w, noDate, extra) {
+  return h("div", { class: "wk-chips" }, noDate ? null : h("span", { class: "wk-date faint" }, tx(wkDate(w))), upsChip(w),
     w.prs_count ? tip(h("span", { class: "prc" }, icon("trophy"), tx(String(w.prs_count))), `${w.prs_count} récords en este entreno`) : null, kcChip(w.kcal),
     extra ? h("span", { class: "wk-x faint" }, extra) : null);
 }
-function wkHead(w) {
+function wkHead(w, noDate) {
   return [h("div", { class: "wk-h" }, h("div", { class: "wk-t" }, w.title), w.duration_min ? h("span", { class: "wk-dur num" }, fmt(w.duration_min) + " min") : null),
     w.notes ? h("div", { class: "wk-desc" }, w.notes) : null,
-    wkChips(w, [w.volume_kg ? fmt(w.volume_kg) + " kg" : null, w.sets_count ? w.sets_count + " series" : null].filter(Boolean).join(" · "))];
+    wkChips(w, noDate, [w.volume_kg ? fmt(w.volume_kg) + " kg" : null, w.sets_count ? w.sets_count + " series" : null].filter(Boolean).join(" · "))];
 }
 // Último entreno (en Resumen, encima de «Actividad»)
 function lastCard(ws, streak) {
-  const w = [...(ws || [])].sort((a, b) => (b.date + (b.start_time || "")).localeCompare(a.date + (a.start_time || "")))[0];
+  const all = [...(ws || [])].sort((a, b) => (b.date + (b.start_time || "")).localeCompare(a.date + (a.start_time || "")));
+  const w = all[0];
   if (!w) return null;
-  const ago = Math.round((new Date(todayISO()) - new Date(w.date)) / 864e5);
-  return h("button", { class: "card lastw", onclick: () => workoutSheet(w.id) },
-    // La racha (semanas seguidas entrenando) va aquí: no depende del periodo elegido abajo
-    h("div", { class: "lw-top" }, h("span", { class: "lw-l" }, "Último entreno"), h("span", { class: "lw-ago" }, ago === 0 ? "hoy" : ago === 1 ? "ayer" : `hace ${ago} días`),
-      streak ? h("span", { class: "lw-streak", title: "Semanas seguidas entrenando" }, `🔥 ${streak} ${streak === 1 ? "semana" : "semanas"}`) : null),
-    ...wkHead(w));
+  // La fecha como en Hoy: «Hoy», «Ayer» o el día; si ese día hubo más de un entreno, los demás debajo (cada uno abre el suyo)
+  const ago = daysBetween(w.date, todayISO()), dayTxt = ago === 0 ? "Hoy" : ago === 1 ? "Ayer" : cap1(dateLabel(w.date, { weekday: "long", day: "numeric", month: "short" }));
+  const same = all.filter((x) => x.date === w.date && x !== w);
+  return h("div", { class: "card lastw" },
+    h("button", { class: "lw-main", onclick: () => workoutSheet(w.id) },
+      // La racha (semanas seguidas entrenando) va aquí: no depende del periodo elegido abajo
+      h("div", { class: "lw-top" }, h("span", { class: "lw-l" }, same.length ? "Últimos entrenos" : "Último entreno"), h("span", { class: "lw-ago" }, dayTxt + (w.start_time ? " · " + w.start_time.slice(0, 5) : "")),
+        streak ? h("span", { class: "lw-streak", title: "Semanas seguidas entrenando" }, `🔥 ${streak} ${streak === 1 ? "semana" : "semanas"}`) : null),
+      ...wkHead(w, true)),
+    same.length ? h("div", { class: "lw-more" }, same.map((x) => h("button", { class: "lw-r", onclick: () => workoutSheet(x.id) },
+      h("span", { class: "num faint" }, x.start_time ? x.start_time.slice(0, 5) : "—"), h("b", null, x.title), h("span", { class: "grow" }), x.duration_min ? h("span", { class: "faint num" }, fmt(x.duration_min) + " min") : null, icon("right")))) : null);
 }
 function tResumen(st, ws) {
   const R = periodRange(S.tGran, S.tOff, st), P = periodStats(st, ws, R);
   const nav = (d) => { S.tOff += d; render(); };
   const days0 = new Set(P.L.map((w) => w.date)).size;
-  const gsel = h("select", { class: "pg-sel", "aria-label": "Periodo" }, GRANS.map(([k, l]) => h("option", { value: k, selected: S.tGran === k }, l)));
-  gsel.addEventListener("change", () => { S.tGran = gsel.value; S.tOff = 0; render(); });
-  // Una sola línea: ‹ periodo › y, a la derecha, semana / mes / año / todo
-  const sel = h("div", { class: "pline" },
-    R.all ? null : h("button", { class: "icon-btn round", disabled: !R.canPrev, onclick: () => nav(-1), "aria-label": "Anterior" }, icon("left")),
-    h("div", { class: "pl-c" }, h("b", null, R.all ? "Todo" : R.label), h("span", null, `${fmt(days0)} ${days0 === 1 ? "día entrenado" : "días entrenados"}`)),
-    R.all ? null : h("button", { class: "icon-btn round", disabled: !R.canNext, onclick: () => nav(1), "aria-label": "Siguiente" }, icon("right")),
-    h("span", { class: "grow" }), gsel);
+  // La misma línea que en Evolución: ‹ 📅 periodo › (como el día en Hoy) y a la derecha semana / mes / año / todo
+  const sel = periodLine(R, { sub: `${fmt(days0)} ${days0 === 1 ? "día entrenado" : "días entrenados"}`, onMove: (off) => { S.tOff = off; render(); }, onGran: (g) => { S.tGran = g; S.tOff = 0; render(); } });
   const pv = P.prev, c = P.cur, vs = R.prevLabel ? "vs " + R.prevLabel : "";
   const groups = Object.entries(P.groups).sort((a, b) => b[1] - a[1]);
   const gmax = Math.max(1, ...groups.map((g) => g[1]));

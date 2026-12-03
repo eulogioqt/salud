@@ -3414,3 +3414,14 @@ svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
 .swk.many, .swk-x.many { gap: 2px; } .swk.many .sw i { border-radius: 2px 2px 1px 1px; }
 /* Hueco mientras carga (mismo alto que lo que viene), con el brillo de carga */
 .sk-box { min-height: 380px; background: linear-gradient(90deg, var(--surface) 25%, color-mix(in srgb, var(--surface-2) 70%, var(--surface)) 50%, var(--surface) 75%); background-size: 200% 100%; animation: skl 1.2s ease-in-out infinite; }
+/* Último entreno: el bloque principal es un botón; si ese día hubo más, una fila por cada uno */
+.lastw .lw-main { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lw-more { display: grid; margin-top: 10px; border-top: 1px solid var(--line); }
+.lw-r { display: flex; align-items: center; gap: 10px; padding: 10px 0 2px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.lw-r + .lw-r { border-top: 1px solid var(--line); padding-top: 10px; } .lw-r svg { width: 16px; height: 16px; color: var(--faint); }
+/* Línea del periodo (Evolución, Entreno y fichas): el calendario como en Hoy */
+.pline .dh-cal { position: relative; } .pline .dh-cal .dh-pick { position: absolute; inset: 0; opacity: 0; pointer-events: none; }
+.prog-head { margin-bottom: 8px; } .pline.evo-line { margin-bottom: 14px; } .pline.pg-line { margin: -2px 0 12px; }
+.pline .pl-c b { white-space: nowrap; } .pline .btn.sm { white-space: nowrap; }
+.pline .pl-c { min-width: 0; } .pline .pl-c b { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) { .pline.evo-line .btn.sm, .tr-line .btn.sm { display: none; } }

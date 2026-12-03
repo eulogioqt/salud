@@ -269,7 +269,7 @@ def _act_del(c, q, b, s, aid):
 @route("GET", r"/api/progress")
 def _progress(c, q, b, s):
     days = int(q.get("days", 90))
-    b_ = today()
+    b_ = min(q.get("hasta") or today(), today())  # hasta: el último día del periodo elegido (por defecto, hoy)
     a = shift(b_, -(days - 1))
     hist = core.history(c, a, b_)
     exp = core.expected_weights(hist)
@@ -279,7 +279,8 @@ def _progress(c, q, b, s):
     return {"weights": ws, "history": hist,
             "weeks": core.weekly(c, int(q.get("weeks", 12))), "calibration": core.calibration(c, apply=False),
             "body": T.list_body(c, a, b_), "steps_goal": int(float(core.settings(c).get("objetivo_pasos") or 8000)),
-            "supplements": core.supplements_stats(c, 56), "training": T.summary(c, a, b_), "target": core.target_for(c, b_), "rev": rev(c)}
+            "supplements": core.supplements_stats(c, 56), "training": T.summary(c, a, b_), "target": core.target_for(c, b_), "rev": rev(c),
+            "first": (c.execute("SELECT MIN(date) FROM days").fetchone()[0] or b_)}
 
 
 @route("GET", r"/api/calibration")
@@ -614,19 +615,19 @@ def _sleep(c, q, b, s, d):
 @route("GET", r"/api/sleep")
 def _sleep_range(c, q, b, s):
     from . import watch as W
-    return W.sleep_range(c, int(q.get("dias") or 30))
+    return W.sleep_range(c, int(q.get("dias") or 30), q.get("hasta") or None)
 
 
 @route("GET", r"/api/recuperacion")
 def _recovery(c, q, b, s):
     from . import watch as W
-    return W.recovery_range(c, int(q.get("dias") or 30))
+    return W.recovery_range(c, int(q.get("dias") or 30), q.get("hasta") or None)
 
 
 @route("GET", r"/api/fc")
 def _fc_range(c, q, b, s):
     from . import watch as W
-    return W.fc_range(c, int(q.get("dias") or 30))
+    return W.fc_range(c, int(q.get("dias") or 30), q.get("hasta") or None)
 
 
 @route("PUT", r"/api/sleep/goal")

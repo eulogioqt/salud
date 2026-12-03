@@ -520,10 +520,10 @@ def neat_hint(conn, d, en):
             "entrenos": round(ex), "resto": round(rest_)}
 
 
-def sleep_range(conn, days=30):
+def sleep_range(conn, days=30, end=None):
     """Noches de los últimos días (para la tarjeta de Evolución) y su resumen."""
     from .core import today, shift
-    t = today()
+    t = end or today()
     out = []
     for i in range(days - 1, -1, -1):
         d = shift(t, -i)
@@ -539,7 +539,7 @@ def sleep_range(conn, days=30):
     mb = sum(bed) / len(bed)
     up = [int(x["fin"][:2]) * 60 + int(x["fin"][3:]) for x in out]
     mu = sum(up) / len(up)
-    rhr = [r[0] for r in conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND start>=?", (shift(t, -days),))]
+    rhr = [r[0] for r in conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND start>=? AND start<?", (shift(t, -days), shift(t, 1)))]
     avg = lambda k: (lambda v: round(sum(v) / len(v), 1) if v else None)([x[k] for x in out if x.get(k) is not None])
     wk = [x for x in out if datetime.fromisoformat(x["fecha"]).weekday() < 5]
     we = [x for x in out if datetime.fromisoformat(x["fecha"]).weekday() >= 5]
@@ -553,10 +553,10 @@ def sleep_range(conn, days=30):
             "objetivo_min": round(float(get_setting(conn, "sueno_objetivo_min") or 480))}}
 
 
-def fc_range(conn, days=30):
+def fc_range(conn, days=30, end=None):
     """Pulso de cada día (para Evolución): en reposo (el del reloj), media y máximo del día."""
     from .core import today, shift
-    t = today()
+    t = end or today()
     out = []
     for i in range(days - 1, -1, -1):
         d = shift(t, -i)
@@ -575,11 +575,11 @@ def fc_range(conn, days=30):
             "fuera_de_rango": [x["fecha"] for x in out if x["reposo"] and (x["reposo"] > 100 or x["reposo"] < 40)]}
 
 
-def recovery_range(conn, days=30):
+def recovery_range(conn, days=30, end=None):
     """Recuperación de cada mañana (0–100): la HRV y el pulso dormido de esa noche frente a tu media de las 30 noches anteriores,
     y la puntuación del sueño. 40 % HRV, 30 % pulso, 30 % sueño (sin HRV: 50/50). Hace falta tener al menos 5 noches antes."""
     from .core import today, shift
-    t = today()
+    t = end or today()
     nights = {}
     for i in range(days + 30 - 1, -1, -1):
         d = shift(t, -i)

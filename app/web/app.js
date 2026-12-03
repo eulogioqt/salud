@@ -84,7 +84,7 @@ async function act(fn, okMsg) {
 }
 
 // ----------------------------------------------------------------- estado
-const S = { view: "hoy", date: todayISO(), day: null, catalog: null, rev: null, progress: null, libFilter: null, libQuery: "", progDays: 30, energyOpen: false, sheetOpen: 0, pendingRefresh: false };
+const S = { view: "hoy", date: todayISO(), day: null, catalog: null, rev: null, progress: null, libFilter: null, libQuery: "", progDays: 30, evoGran: "mes", evoOff: 0, evoFirst: null, energyOpen: false, sheetOpen: 0, pendingRefresh: false };
 
 // Fotos que el servidor está descargando (de Open Food Facts): hasta que llegan, en su sitio sale un cargando
 const PH_LOADING = "__cargando__";
@@ -118,32 +118,67 @@ async function refresh() {
     // Si algo cambió en la BD (rev distinta), lo guardado de todos los periodos ya no vale
     const rv = (await api("GET", "/api/rev")).rev;
     if (rv !== PROG.rev) { PROG.rev = rv; PROG.data = {}; PROG.wait = {}; PROG.st = null; S.evoCache = {}; }
-    S.progress = (await progLoad(S.progDays)).progress;
+    S.progress = (await progLoad(evoR())).progress;
+    if (S.progress.first) S.evoFirst = S.progress.first;
   }
   const r = await api("GET", "/api/rev"); S.rev = r.rev;
   render();
   if (S.view === "progreso") progPrefetch();
 }
-// Evolución: los cuatro periodos (7, 30, 90 días y 1 año) se guardan en memoria para que cambiar sea instantáneo.
-// Primero el que estás viendo; los otros, en segundo plano. Si cambias a uno que aún carga, espera a ese.
+// Evolución: el periodo como en Entreno (una semana, un mes o un año concretos, con ‹ › y calendario, o todo).
+// R: { k, gran, off, from, to, days, label, per } (periodRange de Entreno + la clave y el texto «en noviembre»…)
+function evoR(gran = S.evoGran, off = S.evoOff) {
+  const R = periodRange(gran, off, { first: S.evoFirst || addDays(todayISO(), -365 * 3) });
+  R.k = gran + ":" + off;
+  const mes = dateLabel(R.from, { month: "long" });
+  R.per = gran === "semana" ? (off === 0 ? "esta semana" : off === -1 ? "la semana pasada" : "esa semana") : gran === "mes" ? "en " + mes : gran === "año" ? "en " + R.from.slice(0, 4) : "en total";
+  return R;
+}
+// Los datos de cada periodo se guardan en memoria: cambiar es instantáneo si ya está. Primero el que ves; en segundo plano,
+// los otros tipos (semana, mes, año, todo) y el anterior del que ves. Si cambias a uno que aún carga, espera a ese.
 // Caducan a los 5 min (al volver a Evolución se recargan) o en cuanto cambia algo en la BD.
 const PROG = { data: {}, wait: {}, rev: null, TTL: 5 * 60 * 1000 };
-function progLoad(days) {
-  const c = PROG.data[days];
+function progLoad(R) {
+  const k = R.k, c = PROG.data[k];
   if (c && Date.now() - c.t < PROG.TTL) return Promise.resolve(c);
-  if (PROG.wait[days]) return PROG.wait[days];
-  const opt = (u) => api("GET", u).catch(() => null);
+  if (PROG.wait[k]) return PROG.wait[k];
+  const opt = (u) => api("GET", u).catch(() => null), q = `dias=${R.days}&hasta=${R.to}`;
   PROG.st ||= opt("/api/state?date=" + todayISO());  // el día de hoy (para los récords de pasos), uno para todos los periodos
-  const pr = Promise.all([api("GET", `/api/progress?days=${days}&weeks=12`), opt("/api/sleep?dias=" + days), opt("/api/fc?dias=" + days), opt("/api/recuperacion?dias=" + days),
-    opt(`/api/pasos/stats?date=${todayISO()}&periodo=${days}`), PROG.st])
+  const pr = Promise.all([api("GET", `/api/progress?days=${R.days}&hasta=${R.to}&weeks=12`), opt("/api/sleep?" + q), opt("/api/fc?" + q), opt("/api/recuperacion?" + q),
+    opt(`/api/pasos/stats?date=${R.to}&periodo=${R.gran}`), PROG.st])
     .then(([progress, sleep, fc, rec, pasos, st]) => {
-      const v = { t: Date.now(), progress, sleep, fc, rec, pasos, st }; PROG.data[days] = v;
-      const C = (S.evoCache ||= {}); C["sleep" + days] = sleep; C["fc" + days] = fc; C["rec" + days] = rec;
+      const v = { t: Date.now(), R, progress, sleep, fc, rec, pasos, st }; PROG.data[k] = v;
+      const C = (S.evoCache ||= {}); C["sleep" + k] = sleep; C["fc" + k] = fc; C["rec" + k] = rec;
       return v;
-    }).finally(() => { delete PROG.wait[days]; });
-  return (PROG.wait[days] = pr);
+    }).finally(() => { delete PROG.wait[k]; });
+  return (PROG.wait[k] = pr);
 }
-function progPrefetch() { for (const d of [30, 7, 90, 365]) if (d !== S.progDays) progLoad(d).catch(() => {}); }
+function progPrefetch() {
+  for (const g of ["mes", "semana", "año", "todo"]) progLoad(evoR(g, 0)).catch(() => {});
+  if (S.evoGran !== "todo") progLoad(evoR(S.evoGran, S.evoOff - 1)).catch(() => {});
+}
+// Línea del periodo (la misma en Evolución, en Entreno y dentro de las fichas): ‹ 📅 Noviembre de 2026 › como el día en Hoy y,
+// a la derecha, «Ir al actual» si no lo es y el tipo (semana, mes, año, todo). onGran null = sin desplegable (fichas).
+function periodLine(R, o) {
+  const t = todayISO(), toOff = (v) => {  // el día elegido en el calendario → cuántos periodos hacia atrás
+    if (R.gran === "semana") return Math.round(daysBetween(mondayOf(t), mondayOf(v)) / 7);
+    const [y, m] = v.split("-").map(Number), [ty, tm] = t.split("-").map(Number);
+    return R.gran === "mes" ? (y - ty) * 12 + (m - tm) : y - ty; };
+  const typ = R.gran === "semana" ? "date" : "month";
+  const dp = R.all ? null : h("input", { type: typ, class: "dh-pick", max: typ === "date" ? t : t.slice(0, 7), value: typ === "date" ? R.to : R.from.slice(0, 7), "aria-label": "Elegir",
+    onchange: (e) => { let v = e.target.value; if (!v) return; if (v.length === 7) v += "-01"; if (v > t) return; o.onMove(Math.min(0, toOff(v))); } });
+  const gsel = o.onGran ? h("select", { class: "pg-sel", "aria-label": "Periodo" }, GRANS.map(([k, l]) => h("option", { value: k, selected: R.gran === k }, l))) : null;
+  if (gsel) gsel.addEventListener("change", () => o.onGran(gsel.value));
+  return h("div", { class: "pline" + (o.cls ? " " + o.cls : "") },
+    R.all ? null : h("button", { class: "icon-btn", disabled: !R.canPrev, onclick: () => o.onMove(R.off - 1), title: "Anterior" }, icon("left")),
+    dp ? h("button", { class: "dh-cal icon-btn", title: "Elegir en el calendario", onclick: () => { try { dp.showPicker(); } catch (_) { dp.focus(); dp.click(); } } }, icon("cal"), dp) : null,
+    h("div", { class: "pl-c" }, h("b", null, R.all ? "Todo" : R.label), o.sub ? h("span", null, o.sub) : null),
+    R.all ? null : h("button", { class: "icon-btn", disabled: !R.canNext, onclick: () => o.onMove(R.off + 1), title: "Siguiente" }, icon("right")),
+    h("span", { class: "grow" }),
+    !R.all && R.off !== 0 ? h("button", { class: "btn ghost sm", onclick: () => o.onMove(0) }, R.gran === "semana" ? "Esta semana" : R.gran === "mes" ? "Este mes" : "Este año") : null,
+    gsel);
+}
+const perSub = (R) => R.all ? `desde ${dateLabel(R.from, { day: "numeric", month: "short", year: "numeric" })}` : R.to < R.end ? `hasta hoy · día ${daysBetween(R.from, R.to) + 1} de ${daysBetween(R.from, R.end) + 1}` : `${dateLabel(R.from, { day: "numeric", month: "short" })} – ${dateLabel(R.end, { day: "numeric", month: "short" })}`;
 // La web vigila la revisión de la BD: cambios hechos desde el chat aparecen solos.
 setInterval(async () => {
   if (document.hidden) return;
@@ -987,7 +1022,7 @@ async function stepsStatsSheet(st, sh0) {
   ], st._nav ? null : stepsFooter(d, sh), { wide: true });
 }
 // La semana (L–D) y las rachas y récords de siempre (para el «Más» de Pasos en Evolución)
-function stepsRecords(st, d) {
+function stepsRecords(st, d, RP) {
   const en = st.energy, goal = d.goal, byDate = d.byDate;
   const kmOf = (n) => (en.stride_m ? (n * en.stride_m) / 1000 : null);
   const wk0 = mondayOf(st.date), wkDays = [...Array(7)].map((_, i) => addDays(wk0, i));
@@ -1002,7 +1037,8 @@ function stepsRecords(st, d) {
   const dowAvg = dow.map((a) => (a.length ? a.reduce((p, q) => p + q, 0) / a.length : null));
   const LD = ["L", "M", "X", "J", "V", "S", "D"];
   // El periodo elegido en Evolución (semana, mes, trimestre o año natural) y cómo va frente al anterior en el mismo punto
-  const cmp = d.comparativa || { periodo: "semana", desde: wk0, actual: thisWk, anterior: lastWkSame || null };
+  const cmp = d.comparativa || (RP && RP.gran === "todo" ? { periodo: "todo", desde: RP.from, actual: Object.entries(byDate).reduce((a, [x, n_]) => a + (x <= st.today ? n_ || 0 : 0), 0), anterior: null }
+    : { periodo: "semana", desde: wk0, actual: thisWk, anterior: lastWkSame || null });
   const K = cmp.periodo, MES = ["E", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
   const dayTip = (x, v, fut) => `${dateLabel(x, { weekday: "long", day: "numeric", month: "short" })}\n${fut ? "—" : v != null ? fmt(v) + " pasos" : "sin datos"}`;
   let units, gl = null;
@@ -1017,6 +1053,10 @@ function stepsRecords(st, d) {
       units.push({ v, ok: nd && v >= goal * nd, fut: w > st.today, cur: w === mondayOf(st.date), zero: !v && w <= st.today, lab: mi !== pm ? (pm = mi, MES[mi]) : "",
         tip: `Semana del ${dateLabel(w, { day: "numeric", month: "short" })}\n${w > st.today ? "—" : fmt(v) + " pasos" + (nd ? ` · ${fmt(v / nd)} al día` : "")}` }); }
     gl = goal * 7;
+  } else if (K === "todo") {  // todo: un mes por barra desde el primer dato
+    units = []; for (let m = cmp.desde.slice(0, 7); m <= st.today.slice(0, 7); m = addDays(m + "-28", 7).slice(0, 7)) { let v = 0, nd = 0; for (const [x, n_] of Object.entries(byDate)) if (x.startsWith(m)) { v += n_ || 0; nd++; }
+      const mi = +m.slice(5) - 1; units.push({ v, ok: false, fut: false, cur: m === st.today.slice(0, 7), zero: !v, lab: !units.length || mi === 0 ? m.slice(0, 4) : "",
+        tip: `${cap1(new Date(+m.slice(0, 4), mi, 1).toLocaleDateString("es-ES", { month: "long", year: "numeric" }))}\n${fmt(v)} pasos` + (nd ? ` · ${fmt(v / nd)} al día` : "") }); }
   } else {
     const y = cmp.desde.slice(0, 4);
     units = MES.map((l, i) => { const m = `${y}-${String(i + 1).padStart(2, "0")}`; let v = 0, nd = 0; for (const [x, n_] of Object.entries(byDate)) if (x.startsWith(m) && x <= st.today) { v += n_ || 0; nd++; }
@@ -1028,7 +1068,9 @@ function stepsRecords(st, d) {
     units.map((u) => tip(h("div", { class: "sw" + (u.cur ? " cur" : "") + (u.ok ? " ok" : "") + (u.zero ? " zero" : "") }, h("i", { style: { height: (u.v ? Math.max(3, (100 * u.v) / wmx) : 0) + "%" } })), u.tip))),
     h("div", { class: "swk-x" + (units.length > 8 ? " many" : "") }, units.map((u) => h("em", { class: u.cur ? "cur" : "" }, u.lab)))];
   const wdiff = cmp.anterior != null ? cmp.actual - cmp.anterior : null;
-  const PREV = { semana: "la semana pasada", mes: "el mes pasado", trimestre: "el trimestre pasado", año: "el año pasado" }[K], FR = K === "semana" ? "frente a la semana pasada" : `frente al ${PREV.slice(3)}`;
+  const isCur = cmp.hasta_hora != null || (RP ? RP.off === 0 : true);
+  const FR = { semana: isCur ? "frente a la semana pasada" : "frente a la semana anterior", mes: isCur ? "frente al mes pasado" : "frente al mes anterior",
+    trimestre: "frente al trimestre pasado", año: isCur ? "frente al año pasado" : "frente al año anterior" }[K] || "";
   const hastaTxt = cmp.hasta_hora != null ? `hasta hoy a las ${String(cmp.hasta_hora + 1).padStart(2, "0")}:00` : `hasta el ${dateLabel(st.date, { weekday: "long", day: "numeric" })}`;
   const dmx = Math.max(goal * 1.1, 1, ...last30.map((x) => x.steps));
   const dchart = last30.length > 1 ? h("div", { class: "sdays" }, h("span", { class: "sd-avg", style: { bottom: (100 * goal) / dmx + "%" } }),
@@ -1038,11 +1080,11 @@ function stepsRecords(st, d) {
   const rec = (ic, l, v, sub_) => h("div", { class: "srow" }, h("span", { class: "srec-i" }, icon(ic)), h("div", { class: "srow-t" }, h("span", null, l), sub_ ? h("small", null, sub_) : null), h("b", { class: "num" }, v));
   return [
     h("div", { class: "sgrid" },
-      h("div", { class: "card panel flat" }, h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, { semana: "Esta semana", mes: "Este mes", trimestre: "Este trimestre", año: "Este año" }[K]), h("span", { class: "grow" }),
+      h("div", { class: "card panel flat" }, h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, RP ? (RP.all ? "Todo" : RP.label) : { semana: "Esta semana", mes: "Este mes", trimestre: "Este trimestre", año: "Este año" }[K]), h("span", { class: "grow" }),
           gl ? h("span", { class: "faint sm" }, `--- objetivo ${fmt(gl)}${K === "trimestre" ? " a la semana" : ""}`) : null),
         h("div", { class: "sw-tot" }, h("b", { class: "num" }, fmt(cmp.actual)), " pasos", kmOf(cmp.actual) != null ? h("span", { class: "faint" }, ` · ${fmt(kmOf(cmp.actual), 1)} km`) : null,
-          wdiff != null ? tip(h("span", { class: "sw-d " + (wdiff >= 0 ? "up" : "down") }, `${wdiff >= 0 ? "+" : "−"}${fmt(Math.abs(wdiff))} ${FR} a estas alturas`),
-            `${FR[0].toUpperCase() + FR.slice(1)}, en el mismo punto\nEste | ${fmt(cmp.actual)} (${hastaTxt})\nAnterior | ${fmt(cmp.anterior)}`) : null), wchart),
+          wdiff != null ? tip(h("span", { class: "sw-d " + (wdiff >= 0 ? "up" : "down") }, `${wdiff >= 0 ? "+" : "−"}${fmt(Math.abs(wdiff))} ${FR}${isCur ? " a estas alturas" : ""}`),
+            `${FR[0].toUpperCase() + FR.slice(1)}, en el mismo punto\nEste | ${fmt(cmp.actual)} (${isCur ? hastaTxt : "completo"})\nAnterior | ${fmt(cmp.anterior)}`) : null), wchart),
       h("div", { class: "card panel flat" }, h("h3", null, "Rachas y récords"), h("div", { class: "srows" },
         rec("flame", "Racha actual", d.streak ? `${d.streak} ${d.streak === 1 ? "día" : "días"}` : "0 días", `días seguidos con ${fmt(goal)} o más`),
         rec("medal", "Mejor racha", d.bestStreak ? `${d.bestStreak} ${d.bestStreak === 1 ? "día" : "días"}` : "—"),
@@ -3090,7 +3132,7 @@ function bodySheet() {
 // --------------------------------------------------------------- progreso
 function viewProgress() {
   const P = S.progress; if (!P) return h("div");
-  if (S.openMore) { const m = S.openMore; S.openMore = null;
+  if (S.openMore) { const m = S.openMore; S.openMore = null; SR = null;
     setTimeout(() => (m === "pasos" ? stepsMore(P.history, P.steps_goal) : ["peso", "bascula"].includes(m) ? weightMore(P) : m === "comida" ? foodMore(P) : null), 0); }
   const ws = P.weights, measured = ws.filter((w) => w.weight_kg != null);
   const last = measured[measured.length - 1];
@@ -3104,10 +3146,15 @@ function viewProgress() {
   const avgN = { kcal: avgOf("kcal"), protein_g: avgOf("protein_g"), carbs_g: avgOf("carbs_g"), fat_g: avgOf("fat_g") };
   const cal = P.calibration;
   const kpi = (l, val, s, fn) => h("div", { class: "kpi" + (fn ? " clickable" : ""), onclick: fn || null }, h("div", { class: "l" }, kpiLbl(l), fn ? h("span", { class: "kpi-go" }, "›") : null), h("div", { class: "v num" }, val), h("div", { class: "s" }, s || ""));
-  const range = periodSeg("", () => document.querySelector(".evg"), () => refresh());
+  // El periodo, igual que en Entreno: al cambiarlo, lo de debajo se atenúa hasta que carga (si ya estaba en memoria, al momento)
+  const R0 = evoR(), go = async (gran, off) => {
+    if (PG_BUSY) return; PG_BUSY = true; const w = document.querySelector(".evg"); if (w) w.classList.add("pg-loading");
+    try { S.evoGran = gran; S.evoOff = off; await refresh(); } catch (e) { toast(e.message, { error: true }); } finally { PG_BUSY = false; }
+  };
+  const range = periodLine(R0, { sub: perSub(R0), onMove: (off) => go(R0.gran, off), onGran: (g) => go(g, 0), cls: "evo-line" });
   return h("div", null,
-    h("div", { class: "row prog-head", style: { marginBottom: "12px" } }, h("h2", { class: "vt" }, "Evolución"), h("span", { class: "grow" }),
-      range),
+    h("div", { class: "prog-head" }, h("h2", { class: "vt" }, "Evolución")),
+    range,
     // Una tarjeta pequeña por tema (valor del periodo, un dato y su minigráfica); al tocarla, la ficha con todo y el acceso a cada día
     evoGrid(P, ws, lastAvg, dW, avgN, cal));
 }
@@ -3126,8 +3173,8 @@ function sparkBars(vals, col, goal) {
   return h("div", { class: "evc-bars" }, vals.slice(-16).map((x) => h("i", { style: { height: Math.max(6, 100 * (x || 0) / mx) + "%", background: col, opacity: goal && (x || 0) < goal ? 0.45 : 1 } })));
 }
 function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
-  const per = { 7: "7 días", 30: "30 días", 90: "90 días", 365: "1 año" }[S.progDays] || "el periodo";
-  const card = (ic, col, title, val, unit, sub, chart, open) => h("button", { class: "evc", onclick: open },
+  const R = evoR(), per = R.per;
+  const card = (ic, col, title, val, unit, sub, chart, open) => h("button", { class: "evc", onclick: () => { SR = null; open(); } },
     h("div", { class: "evc-h" }, h("span", { class: "evc-ic", style: { color: col, background: `color-mix(in srgb, ${col} 14%, transparent)` } }, ic), h("b", null, title), icon("right")),
     h("div", { class: "evc-v num" }, val, unit ? h("small", null, " " + unit) : null), h("div", { class: "evc-s" }, sub), chart);
   const hist = P.history || [], logged = hist.filter((d) => d.entries > 0);
@@ -3135,17 +3182,17 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
   const steps = hist.filter((d) => d.steps != null), avgS = steps.length ? steps.reduce((a, d) => a + d.steps, 0) / steps.length : null, goal = P.steps_goal || 8000;
   const t = P.training || {}, sup = (P.supplements || []).filter((x) => x.pct30 != null && !/p[ií]ldora/i.test(x.name || ""));
   const supAvg = sup.length ? sup.reduce((a, x) => a + x.pct30, 0) / sup.length : null, supTop = [...sup].sort((a, b) => b.pct30 - a.pct30)[0];
-  const weeks = []; for (let i = 0; i < Math.min(8, Math.ceil((S.progDays || 30) / 7)); i++) weeks.unshift(((t.by_week || [])[i] || {}).n || 0);
+  const weeks = []; for (let i = 0; i < Math.min(8, Math.ceil(R.days / 7)); i++) weeks.unshift(((t.by_week || [])[i] || {}).n || 0);
   const grid = h("div", { class: "evg" },
-    card("⚖", "#5b6ee1", "Peso", lastAvg ? kgf(lastAvg.avg7) : "—", "kg", dW != null ? `${signedKg(dW)} kg en ${per}` : "media de 7 días", sparkLine(ws.map((w) => w.avg7), "#5b6ee1"), () => weightMore(P)),
+    card("⚖", "#5b6ee1", "Peso", lastAvg ? kgf(lastAvg.avg7) : "—", "kg", dW != null ? `${signedKg(dW)} kg ${per}` : "media de 7 días", sparkLine(ws.map((w) => w.avg7), "#5b6ee1"), () => weightMore(P)),
     card("🍴", "#2f8f6b", "Alimentación", avgN.kcal != null ? fmt(avgN.kcal) : "—", "kcal/día", avgN.kcal != null ? chipsOf(avgN) : "sin días apuntados", sparkBars(logged.map((d) => d.kcal), "#2f8f6b"), () => foodMore(P)),
     card("🔥", "#e07a3a", "Gasto", avgT ? fmt(avgT) : "—", "kcal/día", cal.observed_maintenance != null ? `Real según tu peso: ${fmt(cal.observed_maintenance)}` : "estimado", sparkLine(hist.map((d) => d.tdee_complete ? d.tdee : null), "#e07a3a"), () => gastoMore(P)),
     card("👟", "#d6a23a", "Pasos", avgS ? fmt(avgS) : "—", "al día", steps.length ? `Objetivo cumplido ${steps.filter((d) => d.steps >= goal).length} de ${steps.length} días` : "sin datos", sparkBars(steps.map((d) => d.steps), "#d6a23a", goal), () => stepsMore(P.history, P.steps_goal)),
-    card("🏋", "#4a73d9", "Entrenos", t.per_week != null ? fmt(t.per_week, 1) : "—", "/semana", t.minutes ? `${fmt(Math.floor(t.minutes / 60))} h ${fmt(t.minutes % 60)} min en ${per}` : "sin entrenos", sparkBars(weeks, "#4a73d9"), () => { location.hash = "#/training"; }),
-    sup.length ? card("💊", "#8a6dd1", "Suplementos", fmt(supAvg), "% constancia", sup.length > 1 ? `${sup.length} suplementos` : supTop ? supTop.name : "", sparkBars(sup.map((x) => x.pct30), "#8a6dd1"), () => { const sp = suppStatsPanel(sup); if (sp) sp.classList.add("flat", "bare"); pgSheet("Suplementos", sp, (P2) => { const s2 = suppStatsPanel((P2.supplements || []).filter((x) => x.pct30 != null && !/p[ií]ldora/i.test(x.name || ""))); if (s2) s2.classList.add("flat", "bare"); return pgSheet("Suplementos", s2); }); }) : null);
+    card("🏋", "#4a73d9", "Entrenos", t.per_week != null ? fmt(t.per_week, 1) : "—", "/semana", t.minutes ? `${fmt(Math.floor(t.minutes / 60))} h ${fmt(t.minutes % 60)} min ${per}` : "sin entrenos", sparkBars(weeks, "#4a73d9"), () => { location.hash = "#/training"; }),
+    sup.length ? card("💊", "#8a6dd1", "Suplementos", fmt(supAvg), "% constancia", sup.length > 1 ? `${sup.length} suplementos` : supTop ? supTop.name : "", sparkBars(sup.map((x) => x.pct30), "#8a6dd1"), () => { const sp = suppStatsPanel(sup); if (sp) sp.classList.add("flat", "bare"); pgSheet("Suplementos", sp, (v) => { const s2 = suppStatsPanel((v.progress.supplements || []).filter((x) => x.pct30 != null && !/p[ií]ldora/i.test(x.name || ""))); if (s2) s2.classList.add("flat", "bare"); return pgSheet("Suplementos", s2); }); }) : null);
   // Con reloj: sueño, pulso y recuperación. Se pintan al momento con lo último que se cargó para ese periodo (sin saltos);
   // la primera vez, una tarjeta «cargando» en su sitio. Luego se piden de nuevo y solo se cambia la tarjeta si algo cambió.
-  const days = S.progDays || 30, C = (S.evoCache ||= {}), sk = () => h("div", { class: "evc sk", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
+  const days = R.k, C = (S.evoCache ||= {}), sk = () => h("div", { class: "evc sk", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
   const mk = {
     sleep: (r) => r && r.noches.length ? card("☾", "#6b5bd2", "Sueño", hmDur(r.resumen.media_min), "media", `Te duermes ${r.resumen.hora_media} ± ${r.resumen.desvio_min} min`, sparkBars(r.noches.map((x) => x.dormido_min), "#8a86e6", r.resumen.objetivo_min), () => sleepMore(r)) : null,
     fc: (f) => f && f.dias.length ? card("♥", "#d9473f", "Pulsaciones", f.reposo_ultimo ?? "—", "lpm en reposo", f.reposo_media ? `Media del periodo: ${f.reposo_media}` : "", sparkLine(f.dias.map((x) => x.reposo), "#d9473f"), () => fcMore(f)) : null,
@@ -3159,10 +3206,15 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     let el = (had ? mk[k](C[key]) : sk()) || document.createComment(k);  // sin datos: un hueco invisible que guarda su sitio
     grid.append(el);
     const put = (n) => { const x = n || document.createComment(k); if (el.isConnected) el.replaceWith(x); el = x; };
-    if (!had) api("GET", urls[k] + days).then((v) => { C[key] = v; put(mk[k](v)); }).catch(() => put(null));
+    if (!had) api("GET", urls[k] + `${R.days}&hasta=${R.to}`).then((v) => { C[key] = v; put(mk[k](v)); }).catch(() => put(null));
   }
   return grid;
 }
+// Al cambiar de periodo dentro de la ficha: la misma ficha con los datos de ese periodo (o «sin datos»)
+const fcReopen = (v) => v.fc && v.fc.dias.length ? fcMore(v.fc) : pgNoData("Pulsaciones", fcReopen);
+const recReopen = (v) => v.rec && v.rec.dias.length ? recMore(v.rec) : pgNoData("Recuperación", recReopen);
+const sleepReopen = (v) => v.sleep && v.sleep.noches.length ? sleepMore(v.sleep) : pgNoData("Sueño", sleepReopen);
+function pgNoData(title, reopen) { return pgSheet(title, h("div", { class: "card empty flat" }, h("p", { class: "muted" }, "Sin datos en este periodo.")), reopen); }
 function fcMore(f) {
   const kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
   const mx = f.dias.filter((x) => x.max).map((x) => x.max), first = f.dias.find((x) => x.reposo), last = [...f.dias].reverse().find((x) => x.reposo);
@@ -3192,7 +3244,7 @@ function fcMore(f) {
     chart,
     (f.fuera_de_rango || []).length ? h("div", { class: "note warn" }, `Reposo fuera de lo normal (menos de 40 o más de 100) ${f.fuera_de_rango.length === 1 ? "el " + dateLabel(f.fuera_de_rango[0], { day: "numeric", month: "short" }) : f.fuera_de_rango.length + " días"}. Si se repite sin motivo (fiebre, entreno, error del reloj), coméntalo con el médico.`)
       : h("div", { class: "note" }, "Sin días con el reposo fuera de lo normal (menos de 40 o más de 100). Si baja con las semanas, mejora la forma; si sube varios días seguidos, cansancio, poco sueño, alcohol o enfermedad.")],
-    async () => { const f2 = (S.evoCache || {})["fc" + S.progDays] || await api("GET", "/api/fc?dias=" + S.progDays); if (f2.dias.length) fcMore(f2); });
+    fcReopen);
 }
 // Pulso en reposo de referencia por edad y sexo (tope de cada nivel, lpm): atleta, excelente, buena, bien, normal, algo alta, alta
 const RHR_L = ["Atleta", "Excelente", "Buena", "Bien", "Normal", "Algo alta", "Alta"];
@@ -3260,7 +3312,7 @@ function recMore(r) {
       h("div", { class: "slst-x faint" }, h("span", null, dateLabel(r.dias[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(r.dias[r.dias.length - 1].fecha, { day: "numeric", month: "short" })))) : null,
     h("div", { class: "kpis k3" }, kpi("Media", r.media != null ? String(r.media) : "—", `${ok.length} mañanas`), kpi("Altas", String(ok.filter((x) => x.puntos >= 67).length), "67 o más"), kpi("Bajas", String(ok.filter((x) => x.puntos < 34).length), "menos de 34")),
     h("div", { class: "note" }, "40 % la HRV de la noche frente a tu media de 30 noches, 30 % el pulso dormido frente al suyo y 30 % la puntuación del sueño. Una mañana baja suele ser mala noche, alcohol, entreno muy duro o enfermedad; lo que cuenta es la tendencia.")],
-    async () => recMore((S.evoCache || {})["rec" + S.progDays] || await api("GET", "/api/recuperacion?dias=" + S.progDays)));
+    recReopen);
 }
 // Gasto: de qué se compone de media, cada día, lo real según el peso y la calibración
 function gastoMore(P) {
@@ -3283,12 +3335,12 @@ function gastoMore(P) {
       h("div", { class: "slst gst-d" }, ...hist.map((d) => h("button", { class: "slst-c", "data-tip": `${dateLabel(d.date, { weekday: "long", day: "numeric", month: "short" })}\nTotal | ${fmt(d.tdee)} kcal\n` + K.filter(([k]) => d.parts[k]).map(([k, l]) => `${l} | ${fmt(d.parts[k])}`).join("\n"), onclick: () => openDay(d.date, (st) => energySheet(st)) },
         ...[...K].reverse().map(([k, , c]) => h("i", { style: { height: (100 * (d.parts[k] || 0) / mxD) + "%", background: c } }))))),
       h("div", { class: "slst-x faint" }, h("span", null, dateLabel(hist[0].date, { day: "numeric", month: "short" })), h("span", null, dateLabel(hist[hist.length - 1].date, { day: "numeric", month: "short" })))) : null,
-    cp], gastoMore);
+    cp], (v) => gastoMore(v.progress));
 }
 // Sueño (solo con reloj): media, puntuación y hora de dormir del periodo, y las horas de cada noche frente al objetivo
 function sleepPanel() {
   const box = h("div", { class: "card panel hidden" });
-  api("GET", "/api/sleep?dias=" + (S.progDays || 30)).then((r) => {
+  api("GET", "/api/sleep?dias=30").then((r) => {
     if (!r.noches.length) return;
     const R = r.resumen, kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
     const mx = Math.max(R.objetivo_min, ...r.noches.map((x) => x.dormido_min)) * 1.08;
@@ -3338,7 +3390,7 @@ function sleepMore(r) {
       kpi("Con objetivo", `${r.noches.filter((x) => x.dormido_min >= R.objetivo_min).length} de ${R.noches}`, "noches")),
     h("div", { class: "hrb-st" }, "Pulso"),
     h("div", { class: "kpis k3" }, kpi("En reposo", R.fc_reposo ? R.fc_reposo + " lpm" : "—", "media del reloj"), kpi("Dormido", R.fc_dormido ? fmt(R.fc_dormido) + " lpm" : "—", "media"), kpi("HRV", R.hrv ? fmt(R.hrv) + " ms" : "—", "media por noche"))],
-    async () => { const r2 = (S.evoCache || {})["sleep" + S.progDays] || await api("GET", "/api/sleep?dias=" + S.progDays); if (r2.noches.length) sleepMore(r2); });
+    sleepReopen);
 }
 // Cabecera de las tarjetas de Evolución: el título y un «Más ›» discreto que abre la ficha con todo
 const pgHead = (title, sub, more) => h("div", { class: "pgc-h" }, h("h3", null, title, sub ? h("span", { class: "pgc-sub" }, " · " + sub) : null),
@@ -3355,11 +3407,11 @@ function weightMore(P) {
   pgSheet("Peso y cuerpo", [
     pgDays("el pesaje, la composición y la gráfica de cada día", () => openDay(lastW, weightSheet)),
     h("div", { class: "kpis k3" },
-      kpi("Media 7 días", a1 ? kgf(a1.avg7) + " kg" : "—", d != null ? `${signedKg(d)} kg en ${S.progDays} días` : ""),
+      kpi("Media 7 días", a1 ? kgf(a1.avg7) + " kg" : "—", d != null ? `${signedKg(d)} kg ${(SR || evoR()).per}` : ""),
       kpi("Ritmo", d != null ? signedKg(d / wks) + " kg" : "—", "por semana"),
       kpi("Pesajes", String(m.length), m.length ? `mín ${kgf(Math.min(...m.map((w) => w.weight_kg)))} · máx ${kgf(Math.max(...m.map((w) => w.weight_kg)))}` : "")),
     h("div", { class: "card panel flat" }, weightChart(ws, P.body, null, null, { onDay: (d2) => openDay(d2, weightSheet) })),
-    bodyPanel(P.body || [], ws)], weightMore);
+    bodyPanel(P.body || [], ws)], (v) => weightMore(v.progress));
 }
 // Entreno del periodo
 function trainPanel(t) {
@@ -3391,31 +3443,28 @@ function foodMore(P) {
         h("div", { class: "mbars" }, bar("k", "Energía", n.kcal, tg.kcal, " kcal"), bar("p", "Proteína", n.protein_g, tg.protein_g, " g"), bar("c", "Carbohidratos", n.carbs_g, tg.carbs_g, " g"), bar("g", "Grasas", n.fat_g, tg.fat_mid_g, " g"))); })(),
     h("div", { class: "card panel flat" }, h("h3", null, "Semanas"), weeksTable(P.weeks || [])),
     calPanel(P.calibration),
-    h("details", { class: "card panel flat pg-det" }, h("summary", null, "Todos los días"), daysTable(hist))], foodMore);
+    h("details", { class: "card panel flat pg-det" }, h("summary", null, "Todos los días"), daysTable(hist))], (v) => foodMore(v.progress));
 }
-// Selector del periodo (7 d · 30 d · 90 d · 1 año): al cambiarlo marca el nuevo al momento, atenúa lo de debajo con
-// «cargando» y no deja tocar otro hasta que termina (si no, se pisaban las cargas). `wrap` es lo que se atenúa.
-let PG_BUSY = false;
-function periodSeg(cls, wrapFn, onPick) {
-  const seg = h("div", { class: "seg " + cls }, [[7, "7 d"], [30, "30 d"], [90, "90 d"], [365, "1 año"]].map(([d, l]) => h("button", { class: S.progDays === d ? "on" : "",
-    onclick: async (ev) => {
-      if (PG_BUSY || S.progDays === d) return;
-      PG_BUSY = true; seg.classList.add("busy"); seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b === ev.currentTarget));
-      const w = wrapFn && wrapFn(); if (w) w.classList.add("pg-loading");
-      try { S.progDays = d; await onPick(d); } catch (e) { toast(e.message, { error: true }); }
-      finally { PG_BUSY = false; seg.classList.remove("busy"); if (w) w.classList.remove("pg-loading"); }
-    } }, l)));
-  return seg;
-}
-// Ficha «Más» de Evolución. Con `reopen`, lleva arriba su propio periodo (7 d · 30 d · 90 d · 1 año): al cambiarlo se recargan
-// los datos y se vuelve a pintar la misma ficha (también cambia el de la pestaña, que es el mismo)
+let PG_BUSY = false;  // cargando un periodo: no se puede pedir otro hasta que termina (si no, se pisaban las cargas)
 let PG_RELOAD = false;
 const PG_CTL = {};
+// Ficha «Más» de Evolución. Con `reopen`, lleva arriba ‹ 📅 periodo ›: se mueve solo en ESTA ficha (no cambia Evolución ni
+// recalcula lo demás). Al cerrarla y volver a abrirla sale otra vez el periodo elegido fuera. reopen(v) vuelve a pintar la
+// misma ficha con los datos (v) del periodo nuevo. SR: el periodo de la ficha abierta (null = el de fuera).
+let SR = null;
 function pgSheet(title, body, reopen) {
-  const seg = reopen ? periodSeg("pg-per", () => { const c = PG_CTL[title]; return c && c.el.querySelector(".sheet-b"); },
-    async () => { await refresh(); const c = PG_CTL[title]; if (!c || !c.el.isConnected) return;  // cerrada mientras cargaba: no se vuelve a abrir
-      PG_RELOAD = true; try { await reopen(S.progress); } finally { PG_RELOAD = false; } }) : null;
-  const full = [seg, ...[body].flat()].filter(Boolean), ex = PG_CTL[title];
+  const R = SR || evoR();
+  const go = async (off) => {
+    if (PG_BUSY) return; PG_BUSY = true;
+    const c0 = PG_CTL[title], b0 = c0 && c0.el.querySelector(".sheet-b"); if (b0) b0.classList.add("pg-loading");
+    try {
+      const R2 = evoR(R.gran, off), v = await progLoad(R2), c = PG_CTL[title];
+      if (!c || !c.el.isConnected) return;  // cerrada mientras cargaba: no se vuelve a abrir
+      SR = R2; PG_RELOAD = true; try { await reopen(v); } finally { PG_RELOAD = false; }
+    } catch (e) { toast(e.message, { error: true }); } finally { PG_BUSY = false; if (b0) b0.classList.remove("pg-loading"); }
+  };
+  const line = reopen ? periodLine(R, { sub: perSub(R), onMove: go, cls: "pg-line" }) : null;
+  const full = [line, ...[body].flat()].filter(Boolean), ex = PG_CTL[title];
   if (PG_RELOAD && ex && ex.el.isConnected) { ex.set(title, full, null, { wide: true }); return ex; }
   return (PG_CTL[title] = sheet(title, full, null, { wide: true, key: "mas:" + title }));
 }
@@ -3771,7 +3820,8 @@ function balancePanel(hist, P) {
     const dif = (x) => x[k] - x[tk], by = Object.fromEntries(ds.map((x) => [x.date, x]));
     // Desde el primer día cerrado (mínimo 14 días, máximo el rango elegido) para que las barras no queden finísimas
     const first = all[0].date, span0 = Math.round((new Date(todayISO()) - new Date(first)) / 864e5) + 1;
-    const n = Math.max(14, Math.min(S.progDays || 30, 90, span0)), end = todayISO(), days = Array.from({ length: n }, (_, i) => addDays(end, i - n + 1));
+    const R_ = SR || evoR(), e0 = R_.gran === "todo" ? todayISO() : R_.end, a0 = daysBetween(R_.from, e0) > 365 ? addDays(e0, -365) : R_.from;
+    const n = daysBetween(a0, e0) + 1, end = e0, days = Array.from({ length: n }, (_, i) => addDays(a0, i));
     const up = Math.max(tol, ...ds.map(dif)), dn = Math.max(tol, ...ds.map((x) => -dif(x))), span = up + dn;
     const avg = ds.length ? ds.reduce((a, x) => a + dif(x), 0) / ds.length : 0, ok = ds.filter((x) => Math.abs(dif(x)) <= tol).length, sum = ds.reduce((a, x) => a + dif(x), 0);
     const kpi = (l, v_, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v_), h("div", { class: "s" }, s_ || ""));
@@ -3800,7 +3850,8 @@ function stepsPanel(hist, goal) {
   goal = goal || 8000;
   const by = Object.fromEntries(ds.map((x) => [x.date, x.steps]));
   const byWk = Object.fromEntries(ds.map((x) => [x.date, x.steps_in_acts || 0]));
-  const n = Math.max(14, Math.min(S.progDays || 30, 90)), end = todayISO(), days = Array.from({ length: n }, (_, i) => addDays(end, i - n + 1));
+  const R_ = SR || evoR(), e0 = R_.gran === "todo" ? todayISO() : R_.end, a0 = daysBetween(R_.from, e0) > 365 ? addDays(e0, -365) : R_.from;
+  const n = daysBetween(a0, e0) + 1, end = e0, days = Array.from({ length: n }, (_, i) => addDays(a0, i));
   const mx = Math.max(goal, ...ds.map((x) => x.steps)) * 1.08, avg = ds.reduce((a, x) => a + x.steps, 0) / ds.length;
   const best = ds.reduce((a, x) => (x.steps > a.steps ? x : a)), hit = ds.filter((x) => x.steps >= goal).length;
   const kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
@@ -3827,8 +3878,10 @@ async function stepsMore(hist, goal) {
   const bestWd = wavg.indexOf(Math.max(...wavg.filter((x) => x != null)));
   const WD = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
   // La semana/mes/… y las rachas: de lo ya cargado para este periodo (al momento); si aún no está, un hueco del mismo tamaño cargando
-  const pc = PROG.data[S.progDays], fill = (st, raw) => { if (!st || !raw) return null; return stepsRecords(st, stepsPrep(raw, st)); };
-  const ready = pc && fill(pc.st, pc.pasos);
+  // Rachas y récords son de siempre (con los datos hasta hoy); de este periodo, solo su gráfica y la comparación
+  const R_ = SR || evoR(), RN = evoR(R_.gran, 0), pc = PROG.data[R_.k], pn = PROG.data[RN.k];
+  const fill = (st, raw, now) => { if (!st || !raw || !now) return null; return stepsRecords(st, stepsPrep({ ...now, comparativa: raw.comparativa }, st), R_); };
+  const ready = pc && pn && fill(pc.st, pc.pasos, pn.pasos);
   const recBox = h("div", null, ...(ready || [h("div", { class: "sgrid" }, h("div", { class: "card panel flat sk-box" }), h("div", { class: "card panel flat sk-box" }))]));
   pgSheet("Pasos", [
     pgDays("los pasos y el gasto de cada día", () => openStepsDay(lastD ? lastD.date : todayISO())),
@@ -3836,16 +3889,15 @@ async function stepsMore(hist, goal) {
       kpi("Media", fmt(avg), "pasos al día"), kpi("Objetivo cumplido", `${hit} de ${ds.length}`, Math.round((100 * hit) / ds.length) + " % de los días"),
       kpi("Total", fmt(tot), wk ? `${fmt(wk)} del entreno` : `${ds.length} días`)),
     recBox,
-    h("div", { class: "card panel flat" }, h("h3", null, "Cada día"), ...[...stepsPanel(hist, goal).children].slice(2)),
     h("div", { class: "card panel flat" }, h("h3", null, "Por día de la semana"),
       h("div", { class: "wdb" }, wavg.map((x, i) => h("div", { class: "wdb-c" + (i === bestWd ? " best" : "") },
         h("b", { class: "num" }, x == null ? "—" : fmt(x / 1000, 1) + "k"),
         h("div", { class: "wdb-t" }, h("i", { class: x != null && x >= goal ? "ok" : "", style: { height: x == null ? "0" : Math.max(3, (100 * x) / wmx) + "%" } })),
         h("span", null, WD[i]))))),
-  ], (P2) => stepsMore(P2.history, P2.steps_goal));
+  ], (v) => stepsMore(v.progress.history, v.progress.steps_goal));
   if (ready) return;
   try {
-    const v = await progLoad(S.progDays), r = fill(v.st, v.pasos);
+    const [v, vn] = await Promise.all([progLoad(R_), progLoad(RN)]), r = fill(v.st, v.pasos, vn.pasos);
     if (r) recBox.replaceChildren(...r); else recBox.remove();
   } catch (e) { recBox.remove(); }
 }
