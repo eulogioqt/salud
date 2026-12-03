@@ -733,6 +733,38 @@ class TestIphoneConduit(Base):
         self.assertEqual(se["title"], "Pierna"); self.assertEqual(core._hc_type(se["type"]), "fuerza")
 
 
+class TestMiFitnessEnAppleSalud(Base):
+    def test_pulso_por_horas_sueno_sin_fases_y_pasos_del_reloj(self):
+        from salud import ios as IOS, watch as W
+        from datetime import datetime, timedelta
+        ms = lambda s: str(int(datetime.fromisoformat(s + "+01:00").timestamp() * 1000))
+        mf = {"name": "Mi Fitness", "bundleId": "com.xiaomi.miwatch.pro", "productType": "iPhone18,3"}
+        ph = {"name": "Raquel", "bundleId": "com.apple.health.X", "productType": "iPhone18,3"}
+        hr, n = [], 0
+        for hh, vals in ((7, (52, 114, 69, 92)), (8, (71, 95)), (15, (65, 142))):  # cada hora: mín. y máx. (a veces de dos envíos)
+            for v in vals:
+                n += 1
+                hr.append({"uuid": "h%d" % n, "startUnixMs": ms("2026-12-03T%02d:00:00" % hh), "endUnixMs": ms("2026-12-03T%02d:00:00" % (hh + 1)), "source": mf, "quantity": {"value": v, "unit": "count/min"}})
+        p = {"schemaVersion": "v1", "batchId": "b", "deviceId": "d", "sentAtUnixMs": "1", "batches": [
+            {"hkTypeId": "HKQuantityTypeIdentifierHeartRate", "samples": hr},
+            {"hkTypeId": "HKCategoryTypeIdentifierSleepAnalysis", "samples": [
+                {"uuid": "s1", "startUnixMs": ms("2026-12-02T23:52:00"), "endUnixMs": ms("2026-12-03T07:00:00"), "source": mf, "category": {"valueName": "inBed"}}]},
+            {"hkTypeId": "HKQuantityTypeIdentifierStepCount", "samples": [
+                {"uuid": "p1", "startUnixMs": ms("2026-12-03T07:00:00"), "endUnixMs": ms("2026-12-03T07:59:00"), "source": mf, "quantity": {"value": 1809, "unit": "count"}},
+                {"uuid": "p2", "startUnixMs": ms("2026-12-03T07:09:00"), "endUnixMs": ms("2026-12-03T07:20:00"), "source": ph, "quantity": {"value": 2500, "unit": "count"}},
+                {"uuid": "p3", "startUnixMs": ms("2026-12-03T12:00:00"), "endUnixMs": ms("2026-12-03T12:10:00"), "source": ph, "quantity": {"value": 300, "unit": "count"}}]}]}
+        core.ingest_health(self.conn, IOS.to_hc(p, "2026-12-01"), "movil")
+        # pasos: en la hora del reloj manda el reloj (aunque el iPhone cuente más); a las 12 solo hay iPhone
+        self.assertEqual(core.get_day_row(self.conn, "2026-12-03")["steps"], 1809 + 300)
+        r = W.day_hr(self.conn, "2026-12-03")
+        self.assertEqual(r["serie"], []); self.assertIsNone(r["media"])
+        self.assertEqual(r["rangos"][0], ["07:00", "08:00", 52, 114]); self.assertEqual(r["max"], 142); self.assertEqual(r["min"], 52)
+        d = W.fc_range(self.conn, 3, "2026-12-03")["dias"][-1]
+        self.assertIsNone(d["media"]); self.assertEqual((d["min"], d["max"]), (52, 142))
+        n_ = W.sleep_night(self.conn, "2026-12-03")
+        self.assertTrue(n_["sin_fases"]); self.assertEqual(n_["dormido_min"], 428); self.assertIsNone(n_["fc"])
+
+
 class TestSuplementos(Base):
     def test_cuando_toca(self):
         from salud import supp_catalog as SC

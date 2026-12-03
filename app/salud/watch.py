@@ -15,8 +15,14 @@ HEVY = ("com.hevy", "com.hevyapp.hevy")
 ZONES = [("z1", "Moderado", 0.5), ("z2", "Intensivo", 0.6), ("z3", "Aeróbico", 0.7), ("z4", "Anaeróbico", 0.8), ("z5", "VO₂ máx.", 0.9)]
 # Fases del sueño de Health Connect (SleepSessionRecord.STAGE_TYPE_*) y de Apple Salud (ya traducidas en ios.py)
 STAGE = {"1": "awake", "2": "light", "3": "awake", "4": "light", "5": "deep", "6": "rem", "7": "awake", "0": "light",
-         "despierto": "awake", "dormido": "light", "ligero": "light", "profundo": "deep", "rem": "rem", "en_cama": "awake",
+         "despierto": "awake", "dormido": "light", "ligero": "light", "profundo": "deep", "rem": "rem", "en_cama": "bed",
          "awake": "awake", "light": "light", "deep": "deep", "sleeping": "light"}
+
+
+# Pulso: algunas apps (Mi Fitness en Apple Salud) no guardan cada medida sino el mínimo y el máximo de cada hora, con la
+# muestra abarcando la hora entera. Eso no es una medida: no cuenta para medias ni para la línea, solo como rango.
+FC_POINT = "(end IS NULL OR julianday(end) - julianday(start) < 10.0 / 1440)"
+FC_RANGE = "(end IS NOT NULL AND julianday(end) - julianday(start) >= 10.0 / 1440)"
 
 
 def _dt(s):
@@ -331,8 +337,12 @@ def workout_hr(conn, wid):
 def day_hr(conn, d):
     """Pulsaciones del día entero (para la gráfica) y su resumen."""
     pts = [[r["start"][11:16], round(r["value"])] for r in conn.execute(
-        "SELECT start, value FROM metric_samples WHERE kind='fc' AND substr(start,1,10)=? ORDER BY start", (d,))]
-    if not pts:
+        "SELECT start, value FROM metric_samples WHERE kind='fc' AND substr(start,1,10)=? AND " + FC_POINT + " ORDER BY start", (d,))]
+    # Rangos por hora (mín.–máx. de cada tramo), juntando lo que llega de la misma hora en varios envíos
+    rg = [[r["start"][11:16], r["end"][11:16] if r["end"][:10] == d else "24:00", round(r["lo"]), round(r["hi"])] for r in conn.execute(
+        "SELECT start, MAX(end) AS end, MIN(COALESCE(vmin, value)) AS lo, MAX(COALESCE(vmax, value)) AS hi FROM metric_samples "
+        "WHERE kind='fc' AND substr(start,1,10)=? AND " + FC_RANGE + " GROUP BY start ORDER BY start", (d,))]
+    if not pts and not rg:
         return None
     rest = conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND substr(start,1,10)=? ORDER BY start DESC LIMIT 1", (d,)).fetchone()
     v = [x[1] for x in pts]
@@ -347,8 +357,12 @@ def day_hr(conn, d):
         a, b = max(_dt(r["start"]), d0), min(_dt(r["end"]), d1)
         if b > a:
             sl.append({"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M")})
+    if not pts:  # solo rangos por hora: sin media (no hay medidas), mínimo y máximo de los rangos
+        hi = max(rg, key=lambda x: x[3])
+        return {"serie": [], "rangos": rg, "media": None, "max": hi[3], "min": min(x[2] for x in rg), "max_hora": "%s–%s" % (hi[0], hi[1]),
+                "muestras": 0, "reposo": round(rest[0]) if rest else None, "entrenos": ws, "sueno": sl}
     mx = max(pts, key=lambda x: x[1])
-    return {"serie": pts, "media": round(sum(v) / len(v)), "max": max(v), "min": min(v), "max_hora": mx[0], "muestras": len(pts),
+    return {"serie": pts, "rangos": rg, "media": round(sum(v) / len(v)), "max": max(v), "min": min(v), "max_hora": mx[0], "muestras": len(pts),
             "reposo": round(rest[0]) if rest else None, "entrenos": ws, "sueno": sl}
 
 
@@ -396,8 +410,8 @@ def naps(conn, d):
         for r in grp:
             dd = json.loads(r["data"] or "{}")
             for x in dd.get("stages") or []:
-                tot[STAGE.get(str(x.get("stage")), "light")] += _mins(_dt(_local(x["start_time"])), _dt(_local(x["end_time"])))
-        fc = conn.execute("SELECT AVG(value) FROM metric_samples WHERE kind='fc' AND start>=? AND start<=?",
+                tot[{"bed": "light"}.get(STAGE.get(str(x.get("stage")), "light"), STAGE.get(str(x.get("stage")), "light"))] += _mins(_dt(_local(x["start_time"])), _dt(_local(x["end_time"])))
+        fc = conn.execute("SELECT AVG(value) FROM metric_samples WHERE kind='fc' AND " + FC_POINT + " AND start>=? AND start<=?",
                           (a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"))).fetchone()[0]
         asleep = _mins(a, b) - tot["awake"]
         out.append({"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "minutos": round(asleep),
@@ -419,6 +433,11 @@ def sleep_night(conn, d, goal_min=None):
             segs.append((STAGE.get(str(dd["stage"]), "light"), _dt(r["start"]), _dt(r["end"] or r["start"])))
         else:
             segs.append(("light", _dt(r["start"]), _dt(r["end"] or r["start"])))
+    # «En cama» (Apple Salud): si hay fases, sobra (solapa con ellas); si es lo único que hay (Mi Fitness solo da cuándo te
+    # acuestas y te levantas), cuenta como dormido pero sin fases
+    bed = [x for x in segs if x[0] == "bed"]
+    segs = [x for x in segs if x[0] != "bed"] or [("light", s_, e_) for _, s_, e_ in bed]
+    sin_fases = not [x for x in segs if x[0] != "light"] and bool(bed) and len(segs) == len(bed)
     segs.sort(key=lambda x: x[1])
     a, b = segs[0][1], max(x[2] for x in segs)
     tot = {k: 0.0 for k in ("deep", "light", "rem", "awake")}
@@ -432,7 +451,7 @@ def sleep_night(conn, d, goal_min=None):
     goal = goal_min or float(get_setting(conn, "sueno_objetivo_min") or 480)  # 8 h por defecto (adultos: 7–9 h)
 
     def avg(kind, lo=None):
-        r = conn.execute("SELECT AVG(value), MIN(value) FROM metric_samples WHERE kind=? AND start>=? AND start<=?",
+        r = conn.execute("SELECT AVG(value), MIN(value) FROM metric_samples WHERE kind=? AND start>=? AND start<=?" + (" AND " + FC_POINT if kind == "fc" else ""),
                          (kind, a.strftime("%Y-%m-%dT%H:%M:%S"), b.strftime("%Y-%m-%dT%H:%M:%S"))).fetchone()
         return None if r[0] is None else {"media": round(r[0], 1), "min": round(r[1], 1)}
     # Puntuación (0–100): duración frente al objetivo 45 · continuidad 25 · regularidad 20 · profundo + REM 10
@@ -459,9 +478,9 @@ def sleep_night(conn, d, goal_min=None):
             if v:
                 hb.append(v)
     dr = (tot["deep"] + tot["rem"]) / asleep if asleep else 0
-    p_q = 10 * min(1.0, dr / 0.4)
+    p_q = 5 if sin_fases else 10 * min(1.0, dr / 0.4)  # sin fases no se sabe: se queda a medias
     return {"fecha": d, "inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M"), "dormido_min": round(asleep), "en_cama_min": round(_mins(a, b)),
-            "fases_min": {k: round(v) for k, v in tot.items()}, "despertares": wakes, "despertares_largos": wakes_long, "despertares_lista": wake_list, "objetivo_min": round(goal),
+            "fases_min": {k: round(v) for k, v in tot.items()}, "sin_fases": sin_fases, "despertares": wakes, "despertares_largos": wakes_long, "despertares_lista": wake_list, "objetivo_min": round(goal),
             "puntos": round(p_dur + p_cont + p_reg + p_q), "partes": {"duracion": round(p_dur), "continuidad": round(p_cont), "regularidad": round(p_reg), "fases": round(p_q)},
             "desvio_hora_min": round(dev) if prev else None,
             "segmentos": [[k, s.strftime("%H:%M"), e.strftime("%H:%M")] for k, s, e in segs],
@@ -560,10 +579,13 @@ def fc_range(conn, days=30, end=None):
     out = []
     for i in range(days - 1, -1, -1):
         d = shift(t, -i)
-        r = conn.execute("SELECT AVG(value), MAX(value), COUNT(*) FROM metric_samples WHERE kind='fc' AND substr(start,1,10)=?", (d,)).fetchone()
+        # media solo con medidas de verdad; mínimo y máximo también con los rangos por hora (Mi Fitness)
+        r = conn.execute("SELECT AVG(CASE WHEN " + FC_POINT + " THEN value END), MAX(COALESCE(vmax, value)), COUNT(*), MIN(COALESCE(vmin, value)) "
+                         "FROM metric_samples WHERE kind='fc' AND substr(start,1,10)=?", (d,)).fetchone()
         rest = conn.execute("SELECT value FROM metric_samples WHERE kind='fc_reposo' AND substr(start,1,10)=? ORDER BY start DESC LIMIT 1", (d,)).fetchone()
         if r[2] or rest:
-            out.append({"fecha": d, "reposo": round(rest[0]) if rest else None, "media": round(r[0]) if r[0] else None, "max": round(r[1]) if r[1] else None})
+            out.append({"fecha": d, "reposo": round(rest[0]) if rest else None, "media": round(r[0]) if r[0] else None, "max": round(r[1]) if r[1] else None,
+                        "min": round(r[3]) if r[3] else None})
     rv = [x["reposo"] for x in out if x["reposo"]]
     p = _profile(conn, t)
     obs = conn.execute("SELECT MAX(value) FROM metric_samples WHERE kind='fc' AND start>=?", (shift(t, -365),)).fetchone()[0]

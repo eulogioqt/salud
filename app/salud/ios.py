@@ -100,8 +100,15 @@ def to_hc(payload, since=None):
     return out
 
 
+# Conduit manda la fase del sueño por su nombre (category.valueName), no por el número
+CAT_NAME = {"inbed": 0, "asleep": 1, "asleepunspecified": 1, "awake": 2, "asleepcore": 3, "asleepdeep": 4, "asleeprem": 5}
+
+
 def _cat(s):
-    v = s.get("value", (s.get("category") or {}).get("value") if isinstance(s.get("category"), dict) else s.get("category"))
+    c = s.get("category") if isinstance(s.get("category"), dict) else {}
+    if s.get("value") is None and c.get("value") is None and c.get("valueName"):
+        return CAT_NAME.get(str(c["valueName"]).replace("_", "").lower(), c["valueName"])
+    v = s.get("value", c.get("value") if c else s.get("category"))
     try:
         return int(v)
     except (TypeError, ValueError):
@@ -109,8 +116,10 @@ def _cat(s):
 
 
 def _is_phone(src):
-    """El propio iPhone (no el reloj ni otra app): sus pasos solo cuentan en las horas sin pasos del reloj."""
-    return str(src.get("productType") or "").lower().startswith("iphone")
+    """El propio iPhone (no el reloj ni otra app): sus pasos solo cuentan en las horas sin pasos del reloj.
+    Las apps de otros relojes (Mi Fitness, Zepp Life…) también dicen «iPhone» (es donde están instaladas), pero sus pasos
+    son los del reloj: solo es el iPhone lo que escribe el propio Apple Salud (com.apple.health.<aparato>)."""
+    return str(src.get("productType") or "").lower().startswith("iphone") and str(src.get("bundleId") or "").startswith("com.apple.health")
 
 
 def _origin(src):

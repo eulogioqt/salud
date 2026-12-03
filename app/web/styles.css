@@ -3450,3 +3450,4 @@ svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
 .pf-sw .mv-sw:disabled { opacity: .45; cursor: default; }
 .pf-ask { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 4px 4px 0; } .pf-ask p { margin: 0; line-height: 1.45; }
 .pf-ic.big { width: 52px; height: 52px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } .pf-ic.big svg { width: 26px; height: 26px; }
+.fcd-rg { fill: color-mix(in srgb, #d9473f 55%, transparent); }
