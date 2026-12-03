@@ -118,7 +118,7 @@ async function refresh() {
     // Si algo cambió en la BD (rev distinta), lo guardado de todos los periodos ya no vale
     const rv = (await api("GET", "/api/rev")).rev;
     if (rv !== PROG.rev) { PROG.rev = rv; PROG.data = {}; PROG.wait = {}; PROG.st = null; S.evoCache = {}; }
-    S.progress = (await progLoad(evoR())).progress;
+    [S.progress] = await Promise.all([progLoad(evoR()).then((v) => v.progress), S.catalog ? null : loadCatalog().catch(() => {})]);  // el catálogo: para la tarjeta Ciclo (la píldora)
     if (S.progress.first) S.evoFirst = S.progress.first;
   }
   const r = await api("GET", "/api/rev"); S.rev = r.rev;
@@ -3185,6 +3185,30 @@ function sparkBars(vals, col, goal) {
   const mx = Math.max(goal || 0, ...vals.map((x) => x || 0)) || 1;
   return h("div", { class: "evc-bars" }, vals.slice(-16).map((x) => h("i", { style: { height: Math.max(6, 100 * (x || 0) / mx) + "%", background: col, opacity: goal && (x || 0) < goal ? 0.45 : 1 } })));
 }
+// Ciclo con la píldora (21+7…): en qué punto está hoy, cuándo empieza el descanso y el sangrado esperado
+const cycPill = () => (S.catalog && S.catalog.foods || []).find((f) => !f.deleted && !f.hidden && /p[ií]ldora/i.test(f.name || "") && /^\d+\+\d+$/.test(f.supp_cycle || "") && f.supp_cycle_start);
+function cycInfo(f, d = todayISO()) {
+  const [on, off] = f.supp_cycle.split("+").map(Number), L = on + off, k = daysBetween(f.supp_cycle_start, d);
+  if (k < 0) return null;
+  const m = k % L, start = addDays(d, -m), restA = addDays(start, on), restB = addDays(start, L - 1);
+  return { on, off, L, day: m + 1, rest: m >= on, restA, restB, next: m >= on ? addDays(restB, 1) : restA, start };
+}
+function cycleSheet(f) {
+  const t = todayISO(), c = cycInfo(f, t), dl = (d, o) => dateLabel(d, o || { weekday: "short", day: "numeric", month: "short" });
+  const dow = (iso) => (new Date(iso + "T12:00").getDay() + 6) % 7, first = addDays(t, -dow(t) - 7);
+  const g = h("div", { class: "sst-cal cyc" }, ["L", "M", "X", "J", "V", "S", "D"].map((x) => h("span", { class: "sst-wd" }, x)));
+  for (let i = 0; i < 42; i++) { const d = addDays(first, i), ci = cycInfo(f, d), n = +d.slice(8);
+    g.append(h("span", { class: "sst-d " + (!ci ? "off" : ci.rest ? "rest" : "ok") + (d === t ? " today" : ""), "data-tip": `${dl(d)}\n${!ci ? "Antes de empezar" : ci.rest ? `Descanso · día ${ci.day - ci.on} de ${ci.off}` : `Toma · día ${ci.day} de ${ci.on}`}` },
+      n === 1 ? h("b", null, dateLabel(d, { month: "short" }).replace(".", "")) : String(n))); }
+  sheet("Ciclo", [
+    c ? h("div", { class: "cyc-hero" }, h("b", { class: "num" }, c.rest ? "Descanso" : `Día ${c.day}`),
+      h("span", null, c.rest ? `día ${c.day - c.on} de ${c.off} · vuelves a tomarla el ${dl(c.next, { weekday: "long", day: "numeric", month: "long" })}` : `de ${c.on} de toma · el descanso empieza el ${dl(c.restA, { weekday: "long", day: "numeric", month: "long" })}`)) : null,
+    h("div", { class: "cyc-prev" }, g, h("div", { class: "sst-leg" }, h("span", null, h("i", { class: "sst-d ok" }), "Toma"), h("span", null, h("i", { class: "sst-d rest" }), "Descanso: sangrado esperado"))),
+    h("div", { class: "note" }, "Con la píldora combinada no hay ovulación: el sangrado suele llegar en los días de descanso, 2 o 3 días después de la última toma."),
+    h("div", { class: "set-list", style: { marginTop: "12px" } }, h("button", { class: "set-row tap", onclick: () => foodEditor(f) },
+      h("span", { class: "grow" }, h("b", null, f.name), h("span", null, `${c ? c.on : "?"} días de toma y ${c ? c.off : "?"} de descanso` + (f.supp_time ? " · a las " + f.supp_time.slice(0, 5) : "") + (f.supp_notify === 0 ? " · sin aviso" : " · con aviso"))),
+      h("span", { class: "chev" }, icon("right"))))], null, { sub: "Con la píldora" });
+}
 function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
   const R = evoR(), per = R.per;
   const card = (ic, col, title, val, unit, sub, chart, open) => h("button", { class: "evc", onclick: () => { SR = null; open(); } },
@@ -3202,13 +3226,20 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     card("🔥", "#e07a3a", "Gasto", avgT ? fmt(avgT) : "—", "kcal/día", cal.observed_maintenance != null ? `Real según tu peso: ${fmt(cal.observed_maintenance)}` : "estimado", sparkLine(hist.map((d) => d.tdee_complete ? d.tdee : null), "#e07a3a"), () => gastoMore(P)),
     card("👟", "#d6a23a", "Pasos", avgS ? fmt(avgS) : "—", "al día", steps.length ? `Objetivo cumplido ${steps.filter((d) => d.steps >= goal).length} de ${steps.length} días` : "sin datos", sparkBars(steps.map((d) => d.steps), "#d6a23a", goal), () => stepsMore(P.history, P.steps_goal)),
     card("🏋", "#4a73d9", "Entrenos", t.per_week != null ? fmt(t.per_week, 1) : "—", "/semana", t.minutes ? `${fmt(Math.floor(t.minutes / 60))} h ${fmt(t.minutes % 60)} min ${per}` : "sin entrenos", sparkBars(weeks, "#4a73d9"), () => { location.hash = "#/training"; }),
+    (() => { const f = cycPill(), c = f && cycInfo(f); if (!c) return null;
+      const strip = h("div", { class: "cyc-strip" }, Array.from({ length: c.L }, (_, i) => h("i", { class: (i >= c.on ? "r" : "") + (i === c.day - 1 ? " on" : "") })));
+      return card("♀", "#d0577e", "Ciclo", c.rest ? "Descanso" : `Día ${c.day}`, c.rest ? `${c.day - c.on} de ${c.off}` : `de ${c.on}`,
+        c.rest ? `Vuelves a tomarla el ${dateLabel(c.next, { weekday: "short", day: "numeric", month: "short" })}` : `Descanso desde el ${dateLabel(c.restA, { weekday: "short", day: "numeric", month: "short" })}`, strip, () => cycleSheet(f)); })(),
     sup.length ? card("💊", "#8a6dd1", "Suplementos", fmt(supAvg), "% constancia", sup.length > 1 ? `${sup.length} suplementos` : supTop ? supTop.name : "", sparkBars(sup.map((x) => x.pct30), "#8a6dd1"), () => { const sp = suppStatsPanel(sup); if (sp) sp.classList.add("flat", "bare"); pgSheet("Suplementos", sp, (v) => { const s2 = suppStatsPanel((v.progress.supplements || []).filter((x) => x.pct30 != null && !/p[ií]ldora/i.test(x.name || ""))); if (s2) s2.classList.add("flat", "bare"); return pgSheet("Suplementos", s2); }); }) : null);
   // Con reloj: sueño, pulso y recuperación. Se pintan al momento con lo último que se cargó para ese periodo (sin saltos);
   // la primera vez, una tarjeta «cargando» en su sitio. Luego se piden de nuevo y solo se cambia la tarjeta si algo cambió.
   const days = R.k, C = (S.evoCache ||= {}), sk = () => h("div", { class: "evc sk", "aria-hidden": "true" }, h("i"), h("i"), h("i"));
   const mk = {
     sleep: (r) => r && r.noches.length ? card("☾", "#6b5bd2", "Sueño", hmDur(r.resumen.media_min), "media", `Te duermes ${r.resumen.hora_media} ± ${r.resumen.desvio_min} min`, sparkBars(r.noches.map((x) => x.dormido_min), "#8a86e6", r.resumen.objetivo_min), () => sleepMore(r)) : null,
-    fc: (f) => f && f.dias.length ? card("♥", "#d9473f", "Pulsaciones", f.reposo_ultimo ?? "—", "lpm en reposo", f.reposo_media ? `Media del periodo: ${f.reposo_media}` : "", sparkLine(f.dias.map((x) => x.reposo), "#d9473f"), () => fcMore(f)) : null,
+    // Sin pulso en reposo (relojes que solo pasan mín. y máx. por hora): el mínimo de cada día
+    fc: (f) => f && f.dias.length ? (f.reposo_ultimo != null || !f.dias.some((x) => x.min)
+      ? card("♥", "#d9473f", "Pulsaciones", f.reposo_ultimo ?? "—", "lpm en reposo", f.reposo_media ? `Media del periodo: ${f.reposo_media}` : "", sparkLine(f.dias.map((x) => x.reposo), "#d9473f"), () => fcMore(f))
+      : card("♥", "#d9473f", "Pulsaciones", [...f.dias].reverse().find((x) => x.min).min, "lpm mínimo", "Tu reloj no da el pulso en reposo", sparkLine(f.dias.map((x) => x.min), "#d9473f"), () => fcMore(f))) : null,
     rec: (r) => { if (!r || !r.dias.length) return null; const u = r.ultimo, lv = u ? recLevel(u.puntos) : null;
       return card("↻", "#1f9e8f", "Recuperación", u ? String(u.puntos) : "—", u ? "/ 100" : "", u ? h("span", null, h("span", { class: "slb " + lv[0] }, lv[1]), ` · media ${r.media}`) : `Faltan ${r.faltan || 1} noches con el reloj`,
         sparkBars(r.dias.map((x) => x.puntos || 0), "#1f9e8f"), () => recMore(r)); },
@@ -3267,8 +3298,14 @@ const rhrScale = (age, sex) => { if (!age) return null; const t = (RHR_T[sex ===
 // Un día de pulsaciones: la curva del día entero (con los entrenos marcados), reposo, media y máximo; ‹ › para moverse
 let FCD_SH = null;
 async function fcDaySheet(d) {
+  // Se abre al momento con «cargando» (la gráfica del día tarda un poco); al cambiar de día, la que hay se atenúa mientras carga
+  const open = FCD_SH && FCD_SH.el.isConnected;
+  if (!open) FCD_SH = sheet("Pulsaciones", [navBar(d, () => {}), h("div", { class: "sk-load" }, h("i", { class: "spin" }), "Cargando…")], null, { wide: true, key: "fcday" });
+  const b0 = FCD_SH.el.querySelector(".sheet-b"); if (open && b0) b0.classList.add("pg-loading");
   let r;
-  try { r = await api("GET", `/api/days/${d}/hr`); } catch (e) { return toast(e.message, { error: true }); }
+  try { r = await api("GET", `/api/days/${d}/hr`); } catch (e) { if (b0) b0.classList.remove("pg-loading"); return toast(e.message, { error: true }); }
+  if (b0) b0.classList.remove("pg-loading");
+  if (!FCD_SH.el.isConnected) return;  // cerrada mientras cargaba
   const kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
   const nav = (n) => h("button", { class: "icon-btn", "aria-label": n < 0 ? "Día anterior" : "Día siguiente", disabled: n > 0 && d >= todayISO(), onclick: () => fcDaySheet(addDays(d, n)) }, icon(n < 0 ? "left" : "right"));
   const body = r && ((r.serie || []).length || (r.rangos || []).length) ? [
@@ -3437,7 +3474,10 @@ const pgHead = (title, sub, more) => h("div", { class: "pgc-h" }, h("h3", null, 
 // Dentro de la ficha: el acceso a cada día (la misma ficha que al tocar la tarjeta en Hoy, con ‹ › para moverse).
 // pgSheet lo saca del cuerpo y lo pone como botón «Días» al final de la línea del periodo.
 const pgDays = (txt, fn) => ({ _days: fn, txt });
-const pgDaysBtn = (d) => h("button", { class: "btn sm pg-dbtn", title: "Ver " + d.txt, onclick: d._days }, icon("list"), tx("Días"));
+// Mientras abre el día (algunos tardan), el icono pasa a «cargando» y no se puede pulsar otra vez
+const pgDaysBtn = (d) => { const b = h("button", { class: "btn sm pg-dbtn", title: "Ver " + d.txt, onclick: async () => {
+  if (b.classList.contains("busy")) return; b.classList.add("busy"); const ic = b.firstChild, sp = h("i", { class: "spin" }); ic.replaceWith(sp);
+  try { await d._days(); } finally { setTimeout(() => { sp.replaceWith(ic); b.classList.remove("busy"); }, 150); } } }, icon("list"), tx("Días")); return b; };
 async function openDay(d, fn) { try { const st = await api("GET", "/api/state?date=" + (d || todayISO())); st._nav = true; fn(st); } catch (e) { toast(e.message, { error: true }); } }
 // Peso y cuerpo: la gráfica completa, el resumen del periodo, la báscula con cada pesaje y el acceso a cada día
 function weightMore(P) {

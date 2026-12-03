@@ -3463,3 +3463,18 @@ svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
 .set-in[type=date] { width: auto; text-align: left; } .set-in:focus { outline: none; border-color: var(--accent); background: var(--surface); }
 .set-seg { flex: none; } .set-seg button { padding: 6px 12px; }
 .set-more { display: flex; align-items: center; gap: 4px; margin: 8px 2px 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; } .set-more svg { width: 14px; height: 14px; }
+
+/* «Cargando» dentro de una hoja que aún no tiene datos, y el botón «Días» mientras abre */
+.sk-load { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 40px 0; color: var(--muted); font-size: 14px; }
+.sk-load .spin, .pg-dbtn .spin { margin: 0; width: 15px; height: 15px; border: 2px solid var(--line-2); border-top-color: var(--accent); }
+.pg-dbtn.busy { pointer-events: none; opacity: .75; }
+/* Hojas: nada se puede arrastrar de lado (en iPhone los campos de fecha y hora no encogen y hacían la hoja más ancha) */
+.sheet-b { overflow-x: hidden; overscroll-behavior-x: none; }
+input[type=date], input[type=time], input[type=month] { min-width: 0; max-width: 100%; }
+.grid2 > *, .grid3 > *, .grid4 > *, .cy-grid2 > * { min-width: 0; }
+
+/* Ciclo: la tira del ciclo en la tarjeta (toma / descanso, hoy marcado) y la cabecera de su ficha */
+.cyc-strip { display: flex; gap: 2px; align-items: flex-end; height: 26px; margin-top: auto; }
+.cyc-strip i { flex: 1; height: 12px; border-radius: 3px; background: color-mix(in srgb, #d0577e 30%, transparent); }
+.cyc-strip i.r { background: var(--warn-soft); } .cyc-strip i.on { height: 24px; background: #d0577e; } .cyc-strip i.r.on { background: var(--warn); }
+.cyc-hero { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px; } .cyc-hero b { font-size: 28px; font-weight: 750; } .cyc-hero span { color: var(--muted); font-size: 13.5px; }
