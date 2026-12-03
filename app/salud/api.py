@@ -406,8 +406,7 @@ def _off(c, q, b, s):
     code = off.parse_code(q.get("q", ""))
     like = "%" + code + "%" if code else None
     existing = [dict(r) for r in c.execute(
-        "SELECT id, name, brand FROM foods WHERE deleted=0 AND (code=? OR (source LIKE ? AND source NOT LIKE 'Etiqueta%') OR (source LIKE 'Open Food Facts%' AND image_source LIKE ?)) "
-        "ORDER BY hidden, id", (code, like, like))] if code else []
+        "SELECT id, name, brand FROM foods WHERE deleted=0 AND (code=? OR source LIKE ? OR image_source LIKE ?) ORDER BY hidden, id", (code, like, like))] if code else []
     try:
         r = off.lookup(q.get("q", ""))
     except (NotFound, ValidationError):

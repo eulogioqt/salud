@@ -202,7 +202,8 @@ document.addEventListener("pointermove", (e) => {
 });
 // En las gráficas, en cambio, como en casi todas las webs: sale al tocar, sigue al dedo si lo deslizas de lado y se quita al soltar
 // (deslizar en vertical hace scroll y lo quita).
-const CHART_SEL = ".sch, .swk, .sdays, .pbars, .bal-bars, svg, .dist, .lvg-dots";
+const CHART_SEL = ".sch, .swk, .sdays, .pbars, .bal-bars, svg, .dist, .lvg-dots, .slst, .fcd, .rgx-c, .pbar-c, .wk2-line, .gst-bar, .slbars, .hbars, .bd-stack, .rhr-bar";
+const CHART_ROOTS = CHART_SEL.replace(", svg", "");
 const inChart = (t) => !!(t && t.closest && t.closest(CHART_SEL));
 let SCRUB = null;
 // La barra/día más cercano al dedo en horizontal (las barras pueden ser finísimas o estar vacías)
@@ -216,7 +217,7 @@ document.addEventListener("pointerdown", (e) => {
   if (e.target && e.target.closest && e.target.closest("[data-hold]")) return;  // gráficas con su propio tooltip (touchHold): no lo quites al tocar
   clearTimeout(HOLD.t); HOLD.t = null;
   let t = tipTarget(e);
-  const root = e.target && e.target.closest ? e.target.closest(".sch, .swk, .sdays, .pbars, .bal-bars, .dist, .lvg-dots") : null;
+  const root = e.target && e.target.closest ? e.target.closest(CHART_ROOTS) : null;
   if (!t && root) t = nearestTip(root, e.clientX);
   if (t && inChart(t)) { SCRUB = { id: e.pointerId, root: root || t.closest(CHART_SEL), el: t }; clearTimeout(TIP_T); showTipAt(t.dataset.tip, t, SCRUB.root); return; }
   if (!t) { if (!HOLD.shown) hideTip(); return; }
@@ -1612,6 +1613,11 @@ function wkHrBlock(w, hr) {
   // Picos (cada esfuerzo): solo con pulsaciones continuas (más de una por minuto); con una por minuto no son fiables
   const pk = hr.cada_s && hr.cada_s < 30 ? (hr.picos || []).map((t) => (+t.slice(0, 2)) * 60 + (+t.slice(3, 5))) : [];
   for (const m of pk) { const v = (pts.find((p) => Math.abs(p[0] - m) < 0.6) || [0, 0])[1]; if (v) svg.append(E("circle", { cx: x(m), cy: y(v) - 5, r: 2.6, class: "hrpk" })); }
+  // Tooltip: cada muestra, con su hora, pulsaciones y zona
+  { const hm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
+    const zn = (v) => { const z = [...hr.zonas].reverse().find((q) => q.desde == null || v >= q.desde); return z ? z.nombre : ""; };
+    svgTips(svg, pts.map((p, i) => { const a = i ? (pts[i - 1][0] + p[0]) / 2 : p[0], b = i < pts.length - 1 ? (p[0] + pts[i + 1][0]) / 2 : p[0];
+      return [x(a), x(b) - x(a), `${hm(p[0])}\n${p[1]} lpm · ${zn(p[1])}`]; }), H - P.b); }
   for (const [t, al] of [[t0, "start"], [(t0 + t1) / 2, "middle"], [t1, "end"]]) { const tt = E("text", { x: x(t), y: H - 4, class: "hrt", "text-anchor": al }); tt.textContent = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(Math.round(t % 60)).padStart(2, "0")}`; svg.append(tt); }
   const zMax = Math.max(1, ...hr.zonas.map((z) => z.min)), zTot = hr.zonas.reduce((q, z) => q + z.min, 0) || 1;
   const k = hr.kcal;

@@ -629,7 +629,7 @@ function exPart(x) {
 const stepsSub = (n, inActs) => n == null ? "sin apuntar" : `${fmt(n)} pasos` + (inActs ? ` (sin los ${fmt(inActs)} del entreno)` : "");
 // Gasto por partes (barra + filas con su punto de color): el mismo en el desglose y en el objetivo
 function partsBlock(parts, empty) {
-  return [h("div", { class: "bd-stack big" }, parts.filter((p) => p[2]).map((p) => h("i", { class: "e-" + p[0], style: { flex: p[2] }, title: `${p[1]}: ${fmt(p[2])} kcal` }))),
+  return [h("div", { class: "bd-stack big" }, parts.filter((p) => p[2]).map((p) => h("i", { class: "e-" + p[0], style: { flex: p[2] }, "data-tip": `${p[1]}\n${fmt(p[2])} kcal` }))),
     h("div", { class: "bd-parts" }, parts.map(([k, l, val, sub]) => h("div", { class: "bd-p" }, h("i", { class: "dot e-" + k }),
       h("div", { class: "bd-pl" }, h("span", null, l), h("small", null, sub)),
       val == null ? (empty ? empty(k) : h("span", { class: "miss" }, "falta")) : h("div", { class: "bd-pv num" }, h("b", null, fmt(val))))))];
@@ -675,7 +675,7 @@ function energySheet(st, focus, sh0) {
     (t.missing || []).length ? h("div", { class: "note warn" }, "Hay valores desconocidos: los totales son un mínimo.") : null,
     apx,
     meals.length ? h("div", { class: "bd-sub" }, "Por comidas") : null,
-    meals.length ? h("div", { class: "bd-meals" }, h("div", { class: "bd-stack big" }, meals.map(([l, k, , i]) => h("i", { class: "m" + i, style: { flex: k }, title: `${l}: ${fmt(k)} kcal` }))),
+    meals.length ? h("div", { class: "bd-meals" }, h("div", { class: "bd-stack big" }, meals.map(([l, k, , i]) => h("i", { class: "m" + i, style: { flex: k }, "data-tip": `${l}\n${fmt(k)} kcal` }))),
       h("div", { class: "bd-parts" }, meals.map(([l, k, mt, i]) => h("div", { class: "bd-p" }, h("i", { class: "dot m" + i }),
         h("div", { class: "bd-pl" }, h("span", null, l), h("small", null, `P ${fmt(mt.protein_g || 0)} · C ${fmt(mt.carbs_g || 0)} · G ${fmt(mt.fat_g || 0)}`)),
         h("div", { class: "bd-pv num" }, h("b", null, fmt(k))))))) : h("div", { class: "faint sm" }, "Aún no has apuntado nada."));
@@ -871,7 +871,7 @@ function blockBars(hrs, today, en) {
   const mx = Math.max(1, ...B.map((b) => b.v));
   return h("div", { class: "bbars" }, B.map((b) => {
     const fut = today && b.a > now, cur = today && now >= b.a && now < b.a + 4;
-    return h("div", { class: "bb" + (fut ? " fut" : "") + (cur ? " now" : ""), title: `${b.a}:00–${b.a + 4}:00 · ${fmt(b.v)} pasos` + (b.w > 0 ? ` (${fmt(b.w)} del entreno)` : "") },
+    return h("div", { class: "bb" + (fut ? " fut" : "") + (cur ? " now" : ""), "data-tip": `${b.a}:00–${b.a + 4}:00\n${fmt(b.v)} pasos` + (b.w > 0 ? `\n${fmt(b.w)} del entreno` : "") },
       h("i", { style: { height: (fut ? 6 : Math.max(b.v ? 10 : 4, (100 * b.v) / mx)) + "%" } }, b.w > 0 && b.v ? h("u", { style: { height: (100 * b.w) / b.v + "%" } }) : null));
   }));
 }
@@ -1001,7 +1001,7 @@ function stepsRecords(st, d) {
 }
 function hourBars(hrs, today) {
   const mx = Math.max(1, ...hrs), now = new Date().getHours();
-  return h("div", { class: "hbars", title: "Pasos por hora" }, hrs.map((v, i) => h("i", { class: (today && i === now ? "now" : "") + (today && i > now ? " fut" : ""), style: { height: Math.max(v ? 8 : 3, (100 * v) / mx) + "%" }, title: `${i}:00 · ${fmt(v)} pasos` })));
+  return h("div", { class: "hbars" }, hrs.map((v, i) => h("i", { class: (today && i === now ? "now" : "") + (today && i > now ? " fut" : ""), style: { height: Math.max(v ? 8 : 3, (100 * v) / mx) + "%" }, "data-tip": `${i}:00–${i + 1}:00\n${fmt(v)} pasos` })));
 }
 // Conectar con el móvil (pasos, báscula o entreno). Android: una app que escriba en Health Connect + «HC Webhook» (la misma
 // para todo) que lo manda aquí. iPhone: Salud + Atajos (de momento, solo los pasos).
@@ -2451,19 +2451,19 @@ function foodEditor(f, opt = {}) {
     srcSeg.replaceChildren(...[
       h("div", { class: "seg full src-seg" }, [["etiqueta", "Etiqueta", lbl], ["estimacion", "Estimación", !lbl]].map(([k, l, on]) =>
         h("button", { type: "button", class: on ? "on" : "", onclick: () => !on && setSrc(k === "etiqueta" && offCode ? "off" : k) }, l))),
-      lbl && offCode && srcSel.value === "off" ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Open Food Facts · código de barras"), h("b", { class: "num" }, offCode)),
+      lbl && offCode ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, srcSel.value === "off" ? "Open Food Facts · código de barras" : "Código de barras · valores tuyos"), h("b", { class: "num" }, offCode)),
         h("button", { type: "button", class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(offCode); toast("Código copiado"); } catch (_) { toast(offCode); } } }, "Copiar"))
         : null].filter(Boolean));
   };
   srcSel.addEventListener("change", drawSrc); drawSrc();
   const status = { get value() { return srcSel.value === "estimacion" ? "estimacion" : "etiqueta"; }, set value(_) {} };
-  const sourceText = () => ({ etiqueta: /^cat[aá]logo/i.test(src0) ? src0 : "Etiqueta", off: "Open Food Facts" + (offCode ? " · " + offCode : ""), estimacion: /^(etiqueta|open food facts)/i.test(src0) || !src0 ? "Estimación" : src0 })[srcSel.value];
+  const sourceText = () => ({ etiqueta: /^cat[aá]logo/i.test(src0) ? src0 : "Etiqueta" + (offCode ? " · " + offCode : ""), off: "Open Food Facts" + (offCode ? " · " + offCode : ""), estimacion: /^(etiqueta|open food facts)/i.test(src0) || !src0 ? "Estimación" : src0 })[srcSel.value];
   // Descripción interna: solo en la ficha del producto (no al añadirlo al día); sirve para encontrarlo al buscar
   const notes = h("textarea", { class: "input", rows: 2, placeholder: "Aspecto, envase, dónde se compra…" }, f.notes || "");
   const dirtyF = () => { if (typeof sh !== "undefined" && sh && sh.markDirty) sh.markDirty(); };
   // Valores de Open Food Facts: bloqueados; «editar» los pasa a mano (y la fuente deja de ser Open Food Facts)
-  // Editar los valores de Open Food Facts: pasan a ser tuyos (Etiqueta) y el producto deja de tener el código de barras
-  const mx = measuresEditor(f, dirtyF, () => { offCode = null; srcSel.value = "etiqueta"; srcSel.dispatchEvent(new Event("change")); dirtyF(); });
+  // Editar los valores de Open Food Facts: pasan a ser tuyos (Etiqueta) y el código de barras se queda
+  const mx = measuresEditor(f, dirtyF, () => { srcSel.value = "etiqueta"; srcSel.dispatchEvent(new Event("change")); dirtyF(); });
   const orig = !isNew && (f.original_name || f.historical_text || f.import_note) ? h("details", { style: { marginTop: "12px" } }, h("summary", null, "Origen e historial del dato"),
     h("pre", { class: "orig" }, [f.original_name && "Nombre original: " + f.original_name, f.previous_name && "Nombre anterior: " + f.previous_name, f.code && "Código: " + f.code,
       f.import_note && "Nota de importación: " + f.import_note, f.historical_text && "Referencia histórica:\n" + f.historical_text].filter(Boolean).join("\n\n"))) : null;
@@ -3121,7 +3121,7 @@ function fcMore(f) {
   const top = Math.max(...mx, 120) * 1.04, bot = Math.min(...f.dias.map((x) => x.reposo || x.media || 60)) * 0.9, y = (v) => 100 * (v - bot) / (top - bot);
   const lastD = f.dias[f.dias.length - 1];
   const chart = h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Cada día"),
-    h("div", { class: "fcd" }, f.dias.map((x) => h("button", { class: "fcd-c", title: `${dateLabel(x.fecha, { weekday: "short", day: "numeric" })} · reposo ${x.reposo ?? "—"} · media ${x.media ?? "—"} · máx. ${x.max ?? "—"}`, onclick: () => fcDaySheet(x.fecha) },
+    h("div", { class: "fcd" }, f.dias.map((x) => h("button", { class: "fcd-c", "data-tip": `${dateLabel(x.fecha, { weekday: "long", day: "numeric", month: "short" })}\nEn reposo | ${x.reposo ?? "—"} lpm\nMedia | ${x.media ?? "—"} lpm\nMáximo | ${x.max ?? "—"} lpm`, onclick: () => fcDaySheet(x.fecha) },
       x.max && (x.reposo || x.media) ? h("i", { class: "fcd-r", style: { bottom: y(x.reposo || x.media) + "%", height: (y(x.max) - y(x.reposo || x.media)) + "%" } }) : null,
       x.media ? h("u", { style: { bottom: y(x.media) + "%" } }) : null, x.reposo ? h("s", { style: { bottom: y(x.reposo) + "%" } }) : null))),
     h("div", { class: "slst-x faint" }, h("span", null, dateLabel(f.dias[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(lastD.fecha, { day: "numeric", month: "short" }))),
@@ -3131,7 +3131,7 @@ function fcMore(f) {
   const scaleEl = rm && sc ? h("div", { class: "rhr" },
     h("div", { class: "rhr-h" }, h("b", { class: "num" }, rm + " lpm"), h("span", { class: "slb " + (lvI <= 2 ? "ok" : lvI <= 4 ? "mid" : "low") }, RHR_L[Math.max(0, lvI)]),
       h("span", { class: "faint sm" }, `en reposo, media del periodo · ${P_.sexo === "M" ? "mujeres" : "hombres"} de ${P_.edad} años`)),
-    h("div", { class: "rhr-bar" }, sc.map((x, i) => h("i", { class: "rhr-s" + (i === lvI ? " on" : ""), title: `${RHR_L[i]}: ${i ? sc[i - 1][1] + 1 : "≤"}${i ? "–" : ""}${x[1] >= 300 ? "" : x[1]}` }))),
+    h("div", { class: "rhr-bar" }, sc.map((x, i) => h("i", { class: "rhr-s" + (i === lvI ? " on" : ""), "data-tip": `${RHR_L[i]}\n${i ? (x[1] >= 300 ? `más de ${sc[i - 1][1]}` : `${sc[i - 1][1] + 1}–${x[1]}`) : `hasta ${x[1]}`} lpm en reposo` }))),
     h("div", { class: "rhr-x faint" }, h("span", null, "Atleta"), h("span", null, "Media"), h("span", null, "Alta"))) : null;
   const tr = f.tendencia;
   pgSheet("Pulsaciones", [
@@ -3165,6 +3165,11 @@ async function fcDaySheet(d) {
   const full = [navBar(d, (d2) => d2 <= todayISO() && fcDaySheet(d2)), ...body];
   if (FCD_SH && FCD_SH.el.isConnected) FCD_SH.set("Pulsaciones", full, null, { wide: true }); else FCD_SH = sheet("Pulsaciones", full, null, { wide: true, key: "fcday" });
 }
+// Gráficas de línea: franjas invisibles a todo lo alto, cada una con su dato, para el tooltip (ratón y dedo)
+function svgTips(svg, items, H) {
+  const NS = "http://www.w3.org/2000/svg";
+  for (const [x, w, txt] of items) { const r = document.createElementNS(NS, "rect"); r.setAttribute("x", x); r.setAttribute("y", 0); r.setAttribute("width", Math.max(1, w)); r.setAttribute("height", H); r.setAttribute("class", "tz"); r.setAttribute("data-tip", txt); svg.append(r); }
+}
 function fcDayChart(r) {
   const pts = r.serie.map(([t, v]) => [(+t.slice(0, 2) * 60 + +t.slice(3, 5)) / 1440, v]);
   const lo = Math.min(...pts.map((p) => p[1])) - 5, hi = Math.max(...pts.map((p) => p[1])) + 5, W = 600, H = 150;
@@ -3177,6 +3182,12 @@ function fcDayChart(r) {
   for (const [x, v] of pts) { const X = x * W, Y = H - ((v - lo) / (hi - lo)) * H; path += (prev != null && x - prev < 5 / 1440 ? "L" : "M") + X.toFixed(1) + "," + Y.toFixed(1); prev = x; }
   svg.append(el("path", { d: path, class: "fcd-l" }));
   for (const hh of [0, 6, 12, 18, 24]) { const t = el("text", { x: Math.min(W - 14, Math.max(0, hh / 24 * W)), y: H + 13, class: "fcd-t" }); t.textContent = String(hh).padStart(2, "0"); svg.append(t); }
+  // Tooltip por tramos de 10 min: media, mín. y máx., y si era sueño o entreno
+  const mm = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5), inW = (ws, m) => (ws || []).find((w) => m >= mm(w.inicio) && m < mm(w.fin));
+  const B = {}; for (const [t, v] of r.serie) { const k = Math.floor(mm(t) / 10); (B[k] ||= []).push(v); }
+  const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  svgTips(svg, Object.entries(B).map(([k, vs]) => { const m0 = +k * 10, av = Math.round(vs.reduce((a, x) => a + x, 0) / vs.length), w = inW(r.entrenos, m0 + 5), sl = inW(r.sueno, m0 + 5);
+    return [m0 / 1440 * W, 10 / 1440 * W, `${hm(m0)}–${hm(Math.min(1439, m0 + 10))}${w ? " · " + (w.titulo || "entreno") : sl ? " · durmiendo" : ""}\nMedia | ${av} lpm` + (vs.length > 1 ? `\nMín. – máx. | ${Math.min(...vs)}–${Math.max(...vs)} lpm` : "")]; }), H);
   return svg;
 }
 // Recuperación (con reloj): cada mañana, la HRV y el pulso dormido frente a tu media de 30 noches, más la puntuación del sueño
@@ -3194,7 +3205,7 @@ function recMore(r) {
       part("Pulso dormido", u.fc, u.fc_base, "lpm", "por debajo de tu media, mejor"),
       part("Sueño", u.sueno, null, "puntos", "puntuación de la noche")) : null,
     ok.length > 1 ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Cada mañana"),
-      h("div", { class: "slst rec-b" }, ...r.dias.map((x) => h("button", { class: "slst-c", title: `${dateLabel(x.fecha, { weekday: "short", day: "numeric" })} · ${x.puntos ?? "—"}`, onclick: () => sleepSheet(x.fecha, true) },
+      h("div", { class: "slst rec-b" }, ...r.dias.map((x) => h("button", { class: "slst-c", "data-tip": `${dateLabel(x.fecha, { weekday: "long", day: "numeric", month: "short" })}\n` + (x.puntos == null ? "Sin datos" : `Recuperación | ${x.puntos} · ${recLevel(x.puntos)[1]}`), onclick: () => sleepSheet(x.fecha, true) },
         h("i", { class: "rb " + (x.puntos == null ? "na" : recLevel(x.puntos)[0]), style: { height: (x.puntos == null ? 4 : Math.max(4, x.puntos)) + "%" } })))),
       h("div", { class: "slst-x faint" }, h("span", null, dateLabel(r.dias[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(r.dias[r.dias.length - 1].fecha, { day: "numeric", month: "short" })))) : null,
     h("div", { class: "kpis k3" }, kpi("Media", r.media != null ? String(r.media) : "—", `${ok.length} mañanas`), kpi("Altas", String(ok.filter((x) => x.puntos >= 67).length), "67 o más"), kpi("Bajas", String(ok.filter((x) => x.puntos < 34).length), "menos de 34")),
@@ -3216,10 +3227,10 @@ function gastoMore(P) {
     h("div", { class: "kpis k3" }, kpi("Gasto medio", tot ? fmt(tot) : "—", "kcal al día, estimado"), kpi("Según tu peso", obs != null ? fmt(obs) : "—", obs != null ? "kcal al día" : "faltan semanas de datos"),
       kpi("Diferencia", diff != null ? (diff > 0 ? "+" : "") + fmt(diff) : "—", diff != null ? (Math.abs(diff) < 100 ? "cuadra" : diff > 0 ? "gastas más" : "gastas menos") : "")),
     tot ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "De qué se compone"),
-      h("div", { class: "gst-bar" }, K.map(([k, , c]) => m[k] ? h("i", { style: { flex: String(m[k]), background: c }, title: `${fmt(m[k])} kcal` }) : null)),
+      h("div", { class: "gst-bar" }, K.map(([k, , c]) => m[k] ? h("i", { style: { flex: String(m[k]), background: c }, "data-tip": `${K.find((q) => q[0] === k)[1]}\n${fmt(m[k])} kcal al día · ${Math.round(100 * m[k] / tot)} %` }) : null)),
       h("div", { class: "gst-l" }, K.map(([k, l, c]) => h("div", null, h("i", { style: { background: c } }), h("span", null, l), h("b", { class: "num" }, fmt(m[k] || 0)), h("span", { class: "faint num" }, Math.round(100 * (m[k] || 0) / tot) + " %"))))) : null,
     hist.length > 1 ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Cada día"),
-      h("div", { class: "slst gst-d" }, ...hist.map((d) => h("button", { class: "slst-c", title: `${dateLabel(d.date, { weekday: "short", day: "numeric" })} · ${fmt(d.tdee)} kcal`, onclick: () => openDay(d.date, (st) => energySheet(st)) },
+      h("div", { class: "slst gst-d" }, ...hist.map((d) => h("button", { class: "slst-c", "data-tip": `${dateLabel(d.date, { weekday: "long", day: "numeric", month: "short" })}\nTotal | ${fmt(d.tdee)} kcal\n` + K.filter(([k]) => d.parts[k]).map(([k, l]) => `${l} | ${fmt(d.parts[k])}`).join("\n"), onclick: () => openDay(d.date, (st) => energySheet(st)) },
         ...[...K].reverse().map(([k, , c]) => h("i", { style: { height: (100 * (d.parts[k] || 0) / mxD) + "%", background: c } }))))),
       h("div", { class: "slst-x faint" }, h("span", null, dateLabel(hist[0].date, { day: "numeric", month: "short" })), h("span", null, dateLabel(hist[hist.length - 1].date, { day: "numeric", month: "short" })))) : null,
     cp], gastoMore);
@@ -3232,7 +3243,7 @@ function sleepPanel() {
     const R = r.resumen, kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
     const mx = Math.max(R.objetivo_min, ...r.noches.map((x) => x.dormido_min)) * 1.08;
     const bars = h("div", { class: "slbars" }, h("i", { class: "slb-goal", style: { bottom: (100 * R.objetivo_min / mx) + "%" } }),
-      ...r.noches.map((x) => h("span", { title: `${dateLabel(x.fecha, { day: "numeric", month: "short" })} · ${hmDur(x.dormido_min)} · ${x.puntos}`, onclick: () => sleepSheet(x.fecha, true),
+      ...r.noches.map((x) => h("span", { "data-tip": `${dateLabel(x.fecha, { weekday: "long", day: "numeric", month: "short" })}\nDormido | ${hmDur(x.dormido_min)}\nPuntuación | ${x.puntos}`, onclick: () => sleepSheet(x.fecha, true),
         style: { height: (100 * x.dormido_min / mx) + "%" }, class: x.dormido_min >= R.objetivo_min ? "ok" : "" })));
     box.replaceChildren(pgHead("Sueño", `objetivo ${hmDur(R.objetivo_min)}`, () => sleepMore(r)),
       h("div", { class: "kpis k3" }, kpi("Media", hmDur(R.media_min), `${R.noches} noches`), kpi("Puntuación", String(R.puntos), slLevel(R.puntos)[1].toLowerCase()), kpi("Te acuestas", R.hora_media, `± ${R.desvio_min} min`)),
@@ -3248,7 +3259,7 @@ function sleepMore(r) {
   const mx = Math.max(R.objetivo_min, ...r.noches.map((x) => x.dormido_min)) * 1.1;
   const chart = h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Cada noche"),
     h("div", { class: "slst" }, h("i", { class: "slb-goal", style: { bottom: (100 * R.objetivo_min / mx) + "%" } }),
-      ...r.noches.map((x) => h("button", { class: "slst-c", title: `${dateLabel(x.fecha, { weekday: "short", day: "numeric" })} · ${hmDur(x.dormido_min)} · ${x.puntos} puntos`, onclick: () => sleepSheet(x.fecha, true) },
+      ...r.noches.map((x) => h("button", { class: "slst-c", "data-tip": `${dateLabel(x.fecha, { weekday: "long", day: "numeric", month: "short" })}\nDormido | ${hmDur(x.dormido_min)}\nProfundo | ${hmDur(x.fases_min.deep || 0)}\nREM | ${hmDur(x.fases_min.rem || 0)}\nLigero | ${hmDur(x.fases_min.light || 0)}\nPuntuación | ${x.puntos}`, onclick: () => sleepSheet(x.fecha, true) },
         ...["deep", "rem", "light"].map((k) => h("i", { class: "hy " + k, style: { height: (100 * (x.fases_min[k] || 0) / mx) + "%" } }))))),
     h("div", { class: "slst-x faint" }, h("span", null, dateLabel(r.noches[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(last.fecha, { day: "numeric", month: "short" }))),
     h("div", { class: "p-leg slst-l" }, ...[["deep", "Profundo"], ["rem", "REM"], ["light", "Ligero"]].map(([k, l]) => h("span", null, h("i", { class: "hy " + k }), l)), h("span", null, h("i", { class: "slb-gl" }), "Objetivo")));
@@ -3261,14 +3272,14 @@ function sleepMore(r) {
       h("div", null, h("span", null, "Te levantas"), h("b", { class: "num" }, R.levanta_media), h("small", { class: "faint num" }, `± ${R.levanta_desvio_min} min`))),
     h("div", { class: "rgx" }, h("div", { class: "rgx-y faint num" }, h("span", null, hh(t0)), h("span", null, hh(t1))),
       h("div", { class: "rgx-c" }, h("i", { class: "rgx-m", style: { top: yp(R.hora_media) + "%" } }), h("i", { class: "rgx-m", style: { top: yp(R.levanta_media) + "%" } }),
-        ...ns.map((x) => h("button", { class: "rgx-b", title: `${dateLabel(x.fecha, { weekday: "short", day: "numeric" })} · ${x.inicio}–${x.fin}`, onclick: () => sleepSheet(x.fecha, true) },
+        ...ns.map((x) => h("button", { class: "rgx-b", "data-tip": `${dateLabel(x.fecha, { weekday: "long", day: "numeric", month: "short" })}\nTe dormiste | ${x.inicio}\nTe levantaste | ${x.fin}`, onclick: () => sleepSheet(x.fecha, true) },
           h("i", { style: { top: yp(x.inicio) + "%", height: Math.max(2, yp(x.fin) - yp(x.inicio)) + "%" } }))))),
     h("div", { class: "slst-x faint", style: { marginLeft: "40px" } }, h("span", null, dateLabel(ns[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(last.fecha, { day: "numeric", month: "short" }))));
   const wakeC = ns.some((x) => x.despertares) ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Despertares de más de 5 min"),
-    h("div", { class: "faint sm pbar-s" }, `${fmt(R.despertares, 1)} por noche de media · 0–1 es lo normal`), periodBars(ns.map((x) => ({ fecha: x.fecha, v: x.despertares })), (v) => String(v), "wake", (d) => sleepSheet(d, true))) : null;
+    h("div", { class: "faint sm pbar-s" }, `${fmt(R.despertares, 1)} por noche de media · 0–1 es lo normal`), periodBars(ns.map((x) => ({ fecha: x.fecha, v: x.despertares })), (v) => String(v), "wake", (d) => sleepSheet(d, true), "Despertares de más de 5 min | ")) : null;
   const sies = (r.siestas || []), sN = sies.filter((x) => x.min);
   const napC = sN.length ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Siestas"),
-    h("div", { class: "faint sm pbar-s" }, `${sN.length} en ${sies.length} días · ${Math.round(sN.reduce((q, x) => q + x.min, 0) / sN.length)} min de media`), periodBars(sies.map((x) => ({ fecha: x.fecha, v: x.min })), (v) => v + "′", "nap", (d) => sleepSheet(d, true))) : null;
+    h("div", { class: "faint sm pbar-s" }, `${sN.length} en ${sies.length} días · ${Math.round(sN.reduce((q, x) => q + x.min, 0) / sN.length)} min de media`), periodBars(sies.map((x) => ({ fecha: x.fecha, v: x.min })), (v) => v + " min", "nap", (d) => sleepSheet(d, true), "Siesta | ")) : null;
   pgSheet("Sueño", [
     pgDays("cada noche con sus fases y lo de la noche", () => sleepSheet(last.fecha, true)),
     chart, reg, wakeC, napC,
@@ -4302,7 +4313,8 @@ async function sleepSheet(date, nav) {
   const svg = E("svg", { viewBox: `0 0 ${W} ${H}`, class: "hyp", preserveAspectRatio: "none" });
   ["Despierto", "REM", "Ligero", "Profundo"].forEach((l, i) => { const t = E("text", { x: 0, y: rh * i + rh / 2 + 4, class: "hrt" }); t.textContent = l; svg.append(t); });
   for (const [k, s_, e_] of n.segmentos) { const x0 = L + (m(s_) - a0) / (a1 - a0) * (W - L), x1 = L + (m(e_) - a0) / (a1 - a0) * (W - L);
-    svg.append(E("rect", { x: x0, y: rh * ROW[k] + 3, width: Math.max(1.5, x1 - x0), height: rh - 6, rx: 2, class: "hy " + k })); }
+    svg.append(E("rect", { x: x0, y: rh * ROW[k] + 3, width: Math.max(1.5, x1 - x0), height: rh - 6, rx: 2, class: "hy " + k,
+      "data-tip": `${{ awake: "Despierto", rem: "REM", light: "Ligero", deep: "Profundo" }[k]}\n${s_}–${e_} · ${Math.max(1, m(e_) - m(s_))} min` })); }
   for (const [t, al] of [[n.inicio, "start"], [n.fin, "end"]]) { const tt = E("text", { x: al === "start" ? L : W, y: H - 4, class: "hrt", "text-anchor": al }); tt.textContent = t; svg.append(tt); }
   const goal = n.objetivo_min, diff = n.dormido_min - goal, lv = slLevel(n.puntos);
   const goalRow = h("button", { class: "slgoal", onclick: () => sleepGoalSheet(goal, r.recomendado, () => { sh.close(); sleepSheet(date, nav); }) },
@@ -4377,9 +4389,9 @@ const SLM = {
 // Despertares: el resumen en tres cifras, la noche con cada despertar marcado en su sitio (los de más de 5 min, más altos)
 // y la lista con la hora y lo que duró (el reloj da minutos enteros)
 // Barras de un periodo (Evolución → Sueño): una por día, el valor encima si caben, primera y última fecha debajo
-function periodBars(xs, fmtV, cls, onTap) {
+function periodBars(xs, fmtV, cls, onTap, tipLbl) {
   const mx = Math.max(1, ...xs.map((x) => x.v || 0)), few = xs.length <= 10;
-  return h("div", { class: "pbar" + (cls ? " " + cls : "") }, h("div", { class: "pbar-c" }, xs.map((x) => h(onTap ? "button" : "div", { class: "pbar-d", onclick: onTap ? () => onTap(x.fecha) : null, title: `${dateLabel(x.fecha, { weekday: "short", day: "numeric" })} · ${x.v == null ? "—" : fmtV(x.v)}` },
+  return h("div", { class: "pbar" + (cls ? " " + cls : "") }, h("div", { class: "pbar-c" }, xs.map((x) => h(onTap ? "button" : "div", { class: "pbar-d", onclick: onTap ? () => onTap(x.fecha) : null, "data-tip": `${dateLabel(x.fecha, { weekday: "long", day: "numeric", month: "short" })}\n${tipLbl || ""}${x.v == null ? "—" : fmtV(x.v)}` },
       few ? h("small", { class: "num" }, x.v ? fmtV(x.v) : "") : null, h("i", { style: { height: x.v ? Math.max(4, 100 * x.v / mx) + "%" : "2px" } })))),
     h("div", { class: "slst-x faint" }, h("span", null, dateLabel(xs[0].fecha, { day: "numeric", month: "short" })), h("span", null, dateLabel(xs[xs.length - 1].fecha, { day: "numeric", month: "short" }))));
 }
@@ -4405,7 +4417,7 @@ function wakeList(n) {
   return h("div", { class: "wk2" },
     h("div", { class: "wk2-s" }, ...[[dur(tot), "despierto en total"], [String(nl), "de más de 5 min"]].map(([v, l]) =>
       h("div", null, h("b", { class: "num" }, v), h("span", null, l)))),
-    h("div", { class: "wk2-t" }, h("div", { class: "wk2-line" }, L.map(([t, m]) => h("i", { class: m >= 5 ? "long" : "", style: { left: pos(t) + "%", width: Math.max(0.8, 100 * m / (a1 - a0)) + "%" }, title: `${t} · ${dur(m)}` }))),
+    h("div", { class: "wk2-t" }, h("div", { class: "wk2-line" }, L.map(([t, m]) => h("i", { class: m >= 5 ? "long" : "", style: { left: pos(t) + "%", width: Math.max(0.8, 100 * m / (a1 - a0)) + "%" }, "data-tip": `Despierto a las ${t}\n${dur(m)}${m >= 5 ? " · largo" : ""}` }))),
       h("div", { class: "wk2-x faint num" }, h("span", null, n.inicio), h("span", null, n.fin))),
     h("div", { class: "wk2-l" }, L.map(([t, m]) => h("div", { class: "wk2-r" }, h("span", { class: "num" }, t), h("b", { class: "num" }, dur(m)), m >= 5 ? h("span", { class: "slb mid" }, "Largo") : null))));
 }
