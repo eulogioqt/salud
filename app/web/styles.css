@@ -3425,3 +3425,6 @@ svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
 .pline .pl-c b { white-space: nowrap; } .pline .btn.sm { white-space: nowrap; }
 .pline .pl-c { min-width: 0; } .pline .pl-c b { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 640px) { .pline.evo-line .btn.sm, .tr-line .btn.sm { display: none; } }
+/* Editar apunte: «Ver producto» junto al título, discreto */
+.title-x .food-lnk { margin-left: auto; color: var(--accent); font-weight: 600; gap: 5px; padding: 4px 10px; } .title-x .food-lnk svg { width: 15px; height: 15px; }
+.title-x:has(.food-lnk) { flex: 1; justify-content: flex-end; }

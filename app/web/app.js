@@ -2059,9 +2059,16 @@ function entryView(e, footer) {
       row("Valores", isEstQ(e.quality) ? "Estimados" : e.quality === "etiqueta" ? "De la etiqueta" : QUAL[e.quality] || e.quality)) : null,
     footer || null];
 }
+// Desde un apunte, al producto en Comida (para verlo o editarlo): se abre encima y al cerrarlo vuelves al apunte
+function foodLink(e) {
+  const fo = e.food_id ? foodById(e.food_id) : null;
+  if (!fo || !fo.id || fo.deleted) return null;
+  return h("button", { class: "btn ghost sm food-lnk", title: "Abrir el producto en Comida", onclick: () => (fo.kind === "receta" ? recipeEditor(fo) : foodEditor(fo)) },
+    icon("out"), fo.kind === "receta" ? "Ver receta" : "Ver producto");
+}
 function entryInfo(e) {
   sheet("Comida", [...entryView(e), h("div", { class: "note" }, icon("lock"), " Día cerrado: para cambiar algo, reábrelo.")],
-    null, { sub: dateLabel(e.date, { weekday: "long", day: "numeric", month: "long" }), key: "entry" });
+    null, { sub: dateLabel(e.date, { weekday: "long", day: "numeric", month: "long" }), key: "entry", titleExtra: foodLink(e) });
 }
 const chipsOf = (n) => h("div", { class: "mchips num" }, h("i", { class: "p" }, v(n, "protein_g")), h("i", { class: "c" }, v(n, "carbs_g")), h("i", { class: "g" }, v(n, "fat_g")));
 function entrySheet(e) {
@@ -2092,7 +2099,7 @@ function entrySheet(e) {
   form.onTotal = (n) => { btn.textContent = n && n.kcal != null ? `Guardar · ${v(n, "kcal")} kcal` : "Guardar"; };
   form.onTotal(form.total());
   form.onEnter = save;
-  sh = sheet("Editar", form.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }), btn], { key: "entry" });
+  sh = sheet("Editar", form.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }), btn], { key: "entry", titleExtra: foodLink(e) });
   // Las notas de antes no se editan, pero se ven
   if (e.note) form.el.append(h("div", { class: "n-det after" }, e.note));
 }
