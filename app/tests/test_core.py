@@ -820,6 +820,10 @@ class TestSuenoReescrito(Base):
                                                                      "stages": st, "origin": "zepp", "metadata": {"id": "b"}}]}, "movil")
         n = W.sleep_night(self.conn, "2026-12-03")
         self.assertLess(n["dormido_min"], 8 * 60)
+        # HC Webhook manda el borrado de la vieja («deleted»): se quita de verdad
+        r = core.ingest_health(self.conn, {"app_version": "x", "deleted": [{"type": "sleep", "id": "a"}]}, "movil")
+        self.assertEqual(r["borrados"], 1)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM metric_samples WHERE kind='sueno'").fetchone()[0], 1)
 
 
 class TestSuplementos(Base):

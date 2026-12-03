@@ -2207,6 +2207,7 @@ def ingest_health(conn, payload, source="health"):
     ev = {"steps": len(recs), "app": payload.get("app_version")}
     with tx(conn, "health_sync", source, payload=ev):
         met = {} if "reloj" in off else ingest_metrics(conn, payload, off)
+        borr = ingest_deleted(conn, payload)
         for r in recs:
             try:
                 start, end, cnt = _local_dt(r["start_time"]), _local_dt(r.get("end_time") or r["start_time"]), int(r["count"])
@@ -2245,7 +2246,9 @@ def ingest_health(conn, payload, source="health"):
             ev["sesiones"] = ses
         if met:
             ev["metricas"] = met
-    return {"ok": True, "tramos": n, "dias": out, "bascula": body, "sesiones": ses, "metricas": met}
+        if borr:
+            ev["borrados"] = borr
+    return {"ok": True, "tramos": n, "dias": out, "bascula": body, "sesiones": ses, "metricas": met, "borrados": borr}
 
 
 # Métricas del reloj y del móvil (Health Connect / Apple Salud): se guardan tal como llegan, una fila por registro
@@ -2263,13 +2266,30 @@ METRIC_KEYS = {
     "blood_pressure": ("tension", ("systolic",)), "blood_glucose": ("glucosa", ("mmol", "level")),
     "menstruation_flow": ("regla", ("flow",)), "menstruation_period": ("regla", ("flow",)),
 }
-_METRIC_SKIP = {"steps", "pasos", "exercise", "exercise_sessions", "weight", "body_fat", "lean_body_mass", "bone_mass", "height",
+_METRIC_SKIP = {"deleted", "steps", "pasos", "exercise", "exercise_sessions", "weight", "body_fat", "lean_body_mass", "bone_mass", "height",
                 "body_water_mass", "bmi", "body_mass_index"}
 
 
 # Qué interruptor de Conexiones apaga cada métrica
 METRIC_GROUP = {"fc": "fc", "sueno": "sueno", "hrv": "hrv", "spo2": "spo2", "resp": "spo2", "fc_reposo": "fc_reposo", "kcal_totales": "kcal", "kcal_activas": "kcal"}
 MOVIL_OFF_KEYS = ("pasos", "bascula", "entreno", "reloj") + tuple(sorted(set(METRIC_GROUP.values())))
+
+
+def ingest_deleted(conn, payload):
+    """Registros que la app del reloj ha borrado de Health Connect (HC Webhook los manda en «deleted»: [{type, id}]).
+    Pasa p. ej. cuando Zepp corrige una noche: borra la vieja y escribe otra con otro id. Se quitan aquí también.
+    Las sesiones de ejercicio solo si no están unidas a un entreno. Devuelve cuántos se quitaron."""
+    n = 0
+    for x in payload.get("deleted") or []:
+        if not isinstance(x, dict) or not x.get("id"):
+            continue
+        t, i = str(x.get("type") or ""), str(x["id"])
+        if t in ("exercise", "exercise_sessions", "exercise_session"):
+            n += conn.execute("DELETE FROM hc_sessions WHERE ext_id=? AND workout_id IS NULL", (i,)).rowcount
+            continue
+        kind = METRIC_KEYS.get(t, (t[:30], ()))[0]
+        n += conn.execute("DELETE FROM metric_samples WHERE kind=? AND (key=? OR key LIKE ?)", (kind, "%s|%s" % (kind, i), "%s|%s|%%" % (kind, i))).rowcount
+    return n
 
 
 def ingest_metrics(conn, payload, off=()):

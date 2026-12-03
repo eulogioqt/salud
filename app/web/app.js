@@ -117,7 +117,7 @@ async function refresh() {
   else if (S.view === "progreso") {
     // Si algo cambió en la BD (rev distinta), lo guardado de todos los periodos ya no vale
     const rv = (await api("GET", "/api/rev")).rev;
-    if (rv !== PROG.rev) { PROG.rev = rv; PROG.data = {}; PROG.wait = {}; PROG.st = null; S.evoCache = {}; }
+    if (rv !== PROG.rev) { PROG.rev = rv; PROG.data = {}; PROG.wait = {}; PROG.st = null; S.evoStale = { ...(S.evoStale || {}), ...(S.evoCache || {}) }; S.evoCache = {}; }  // lo viejo se sigue enseñando hasta que llega lo nuevo
     [S.progress] = await Promise.all([progLoad(evoR()).then((v) => v.progress), S.catalog ? null : loadCatalog().catch(() => {})]);  // el catálogo: para la tarjeta Ciclo (la píldora)
     if (S.progress.first) S.evoFirst = S.progress.first;
   }
@@ -3243,12 +3243,18 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     a.con && a.sin && a.con.recuperacion != null && a.sin.recuperacion != null ? `Recuperación ${fmt(a.con.recuperacion)} con alcohol, ${fmt(a.sin.recuperacion)} sin` : a.dias_con ? `${a.dias_con} día${a.dias_con > 1 ? "s" : ""} con alcohol ${per}` : `Nada de alcohol ${per}`,
     sparkBars(a.dias.slice(-16).map((x) => x.g), "#9b4d6a"), () => alcoholSheet(a, R)) : null;
   const urls = { sleep: "/api/sleep?dias=", fc: "/api/fc?dias=", rec: "/api/recuperacion?dias=", ciclo: "/api/ciclo?x=", alc: "/api/alcohol?dias=" };
+  // Mientras se recarga (llegan datos nuevos del móvil cada pocos minutos) se queda la tarjeta de antes: nada aparece y desaparece.
+  // Ciclo y Alcohol solo llevan «cargando» si ya salieron alguna vez (si no los usas, no hay hueco que salte).
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem("evoSeen") || "{}"); } catch (_) { /* sin almacenamiento */ }
+  const St = S.evoStale || {};
   for (const k of ["sleep", "fc", "rec", "ciclo", "alc"]) {
-    const key = k + days, had = key in C;
-    let el = (had ? mk[k](C[key]) : k === "ciclo" || k === "alc" ? null : sk()) || document.createComment(k);  // sin datos: un hueco invisible que guarda su sitio
+    const key = k + days, had = key in C, old = !had && key in St, oldV = old ? St[key] : undefined;
+    let el = (had ? mk[k](C[key]) : old ? mk[k](St[key]) : (k === "ciclo" || k === "alc") && !seen[k] ? null : sk()) || document.createComment(k);  // sin datos: un hueco invisible que guarda su sitio
     grid.append(el);
-    const put = (n) => { const x = n || document.createComment(k); if (el.isConnected) el.replaceWith(x); el = x; };
-    if (!had) api("GET", urls[k] + `${R.days}&hasta=${R.to}`).then((v) => { C[key] = v; put(mk[k](v)); }).catch(() => put(null));
+    const put = (n) => { const x = n || document.createComment(k); if (el.isConnected) el.replaceWith(x); el = x;
+      if (n && !seen[k]) { seen[k] = 1; try { localStorage.setItem("evoSeen", JSON.stringify(seen)); } catch (_) { /* nada */ } } };
+    if (!had) api("GET", urls[k] + `${R.days}&hasta=${R.to}`).then((v) => { C[key] = v; delete St[key];
+      if (!(old && JSON.stringify(v) === JSON.stringify(oldV))) put(mk[k](v)); }).catch(() => { if (!old) put(null); });
   }
   return grid;
 }
