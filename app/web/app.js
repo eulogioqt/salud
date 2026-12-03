@@ -4426,6 +4426,7 @@ fetch("/api/me").then((r) => (r.ok ? r.json() : null)).then(async (m) => {
   S.me = m; meReady(); loadPasos();
   const n = await api("GET", "/api/notes/bienvenida").catch(() => null);  // primeros pasos hasta terminarlos
   if (n && !/^hecho/.test(n.body || "")) setTimeout(() => welcomeSheet().catch(() => {}), 600);
+  else setTimeout(() => pushAsk().catch(() => {}), 1500);
 }).catch(() => meReady());
 route();
 // Service worker (para instalar la web como app). Aquí y no en el HTML: la CSP no deja scripts en línea
