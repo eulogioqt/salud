@@ -809,6 +809,19 @@ class TestAlcoholYCiclo(Base):
         self.assertIsNone(CY.pill(self.conn))  # sin píldora: oculta (no avisa ni sale en suplementos)
 
 
+class TestSuenoReescrito(Base):
+    def test_noche_mandada_dos_veces(self):
+        from salud import watch as W
+        st = [{"stage": 4, "start_time": "2026-12-03T01:58:00+01:00", "end_time": "2026-12-03T05:00:00+01:00"},
+              {"stage": 5, "start_time": "2026-12-03T05:00:00+01:00", "end_time": "2026-12-03T09:01:00+01:00"}]
+        core.ingest_health(self.conn, {"app_version": "x", "sleep": [{"start_time": "2026-12-03T01:58:00+01:00", "end_time": "2026-12-03T09:01:00+01:00",
+                                                                     "stages": st, "origin": "zepp", "metadata": {"id": "a"}}]}, "movil")
+        core.ingest_health(self.conn, {"app_version": "x", "sleep": [{"start_time": "2026-12-03T01:59:00+01:00", "end_time": "2026-12-03T09:01:00+01:00",
+                                                                     "stages": st, "origin": "zepp", "metadata": {"id": "b"}}]}, "movil")
+        n = W.sleep_night(self.conn, "2026-12-03")
+        self.assertLess(n["dormido_min"], 8 * 60)
+
+
 class TestSuplementos(Base):
     def test_cuando_toca(self):
         from salud import supp_catalog as SC

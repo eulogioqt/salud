@@ -4539,6 +4539,9 @@ async function sleepSheet(date, nav) {
   for (const [k, s_, e_] of n.segmentos) { const x0 = L + (m(s_) - a0) / (a1 - a0) * (W - L), x1 = L + (m(e_) - a0) / (a1 - a0) * (W - L);
     svg.append(E("rect", { x: x0, y: rh * ROW[k] + 3, width: Math.max(1.5, x1 - x0), height: rh - 6, rx: 2, class: "hy " + k,
       "data-tip": `${{ awake: "Despierto", rem: "REM", light: "Ligero", deep: "Profundo" }[k]}\n${s_}–${e_} · ${Math.max(1, m(e_) - m(s_))} min` })); }
+  // Tooltip a todo lo alto: cada tramo tiene una franja invisible de arriba abajo (se toca o se desliza en cualquier altura)
+  for (const [k, s_, e_] of n.segmentos) { const x0 = L + (m(s_) - a0) / (a1 - a0) * (W - L), x1 = L + (m(e_) - a0) / (a1 - a0) * (W - L);
+    svg.append(E("rect", { x: x0, y: 0, width: Math.max(1.5, x1 - x0), height: H - 18, class: "tz", "data-tip": `${{ awake: "Despierto", rem: "REM", light: "Ligero", deep: "Profundo" }[k]}\n${s_}–${e_} · ${Math.max(1, m(e_) - m(s_))} min` })); }
   for (const [t, al] of [[n.inicio, "start"], [n.fin, "end"]]) { const tt = E("text", { x: al === "start" ? L : W, y: H - 4, class: "hrt", "text-anchor": al }); tt.textContent = t; svg.append(tt); }
   const goal = n.objetivo_min, diff = n.dormido_min - goal, lv = slLevel(n.puntos);
   const goalRow = h("button", { class: "slgoal", onclick: () => sleepGoalSheet(goal, r.recomendado, () => { sh.close(); sleepSheet(date, nav); }) },

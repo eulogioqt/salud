@@ -352,8 +352,8 @@ def day_hr(conn, d):
         ws.append({"inicio": a.strftime("%H:%M"), "fin": min(a + timedelta(minutes=r["duration_min"]), datetime.fromisoformat(d + "T23:59")).strftime("%H:%M"), "titulo": r["title"]})
     sl = []  # sueño de ese día (la noche que acaba, siestas y la que empieza), recortado al día
     d0, d1 = datetime.fromisoformat(d + "T00:00"), datetime.fromisoformat(d + "T23:59")
-    for r in conn.execute("SELECT start, end FROM metric_samples WHERE kind='sueno' AND end IS NOT NULL AND start<=? AND end>=?",
-                          (d + "T23:59:59", d + "T00:00:00")):
+    for r in _latest_sleep(rows(conn.execute("SELECT start, end, origin, received_at FROM metric_samples WHERE kind='sueno' AND end IS NOT NULL AND start<=? AND end>=?",
+                          (d + "T23:59:59", d + "T00:00:00")))):
         a, b = max(_dt(r["start"]), d0), min(_dt(r["end"]), d1)
         if b > a:
             sl.append({"inicio": a.strftime("%H:%M"), "fin": b.strftime("%H:%M")})
@@ -367,6 +367,26 @@ def day_hr(conn, d):
 
 
 # ----------------------------------------------------------------- sueño ---
+
+def _latest_sleep(rs):
+    """Si la app reescribe una noche (Zepp la corrige y la manda otra vez con otro id), quedan dos registros casi iguales:
+    del mismo origen y solapados más de la mitad, solo cuenta el último que llegó."""
+    keep = []
+    for r in sorted(rs, key=lambda x: x.get("received_at") or "", reverse=True):
+        a, b = _dt(r["start"]), _dt(r["end"] or r["start"])
+        dup = False
+        for k in keep:
+            if (k.get("origin") or "") != (r.get("origin") or ""):
+                continue
+            ka, kb = _dt(k["start"]), _dt(k["end"] or k["start"])
+            ov = (min(b, kb) - max(a, ka)).total_seconds()
+            if ov > 0 and ov >= 0.5 * max(60, min((b - a).total_seconds(), (kb - ka).total_seconds())):
+                dup = True
+                break
+        if not dup:
+            keep.append(r)
+    return keep
+
 
 def _periods(rs):
     """Agrupa los registros de sueño en periodos (seguidos o con menos de 1 h entre medias): [(inicio, fin, [registros])]."""
@@ -384,8 +404,8 @@ def _night_period(conn, d):
     """La noche de ese día (cuenta para el día en que te despiertas): de los periodos de sueño que acaban entre las 00:00 y las
     18:00, el más largo. Todo lo demás es siesta, dure lo que dure. Si un día la siesta fuese más larga que la noche, se
     tomaría como noche (y la noche como siesta): se vería en la ficha y no afecta a nada más que al sueño de ese día."""
-    rs = rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND COALESCE(end, start)>? AND start<?",
-                           (_shift_iso(d, -1) + "T12:00:00", d + "T18:00:00")))
+    rs = _latest_sleep(rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND COALESCE(end, start)>? AND start<?",
+                           (_shift_iso(d, -1) + "T12:00:00", d + "T18:00:00"))))
     cand = [p for p in _periods(rs) if p[1].strftime("%Y-%m-%d") == d and p[1].hour < 18]
     return max(cand, key=lambda p: (p[1] - p[0]).total_seconds()) if cand else None
 
@@ -402,7 +422,7 @@ def _night_rows(conn, d):
 
 def naps(conn, d):
     """Siestas de ese día: los periodos de sueño que empiezan ese día y no son ni la noche de ese día ni la del siguiente."""
-    rs = rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND start>=? AND start<?", (d + "T00:00:00", _shift_iso(d, 1) + "T00:00:00")))
+    rs = _latest_sleep(rows(conn.execute("SELECT * FROM metric_samples WHERE kind='sueno' AND start>=? AND start<?", (d + "T00:00:00", _shift_iso(d, 1) + "T00:00:00"))))
     nights = {r["key"] for n in (_night_period(conn, d), _night_period(conn, _shift_iso(d, 1))) if n for r in n[2]}
     out = []
     for a, b, grp in _periods([r for r in rs if r["key"] not in nights]):
