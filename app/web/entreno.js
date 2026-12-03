@@ -1616,8 +1616,7 @@ function wkHrBlock(w, hr) {
   // Tooltip: cada muestra, con su hora, pulsaciones y zona
   { const hm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
     const zn = (v) => { const z = [...hr.zonas].reverse().find((q) => q.desde == null || v >= q.desde); return z ? z.nombre : ""; };
-    svgTips(svg, pts.map((p, i) => { const a = i ? (pts[i - 1][0] + p[0]) / 2 : p[0], b = i < pts.length - 1 ? (p[0] + pts[i + 1][0]) / 2 : p[0];
-      return [x(a), x(b) - x(a), `${hm(p[0])}\n${p[1]} lpm · ${zn(p[1])}`]; }), H - P.b); }
+    lineScrub(svg, W, pts.map((p) => [x(p[0]), y(p[1]), `${hm(p[0])}\nPulso | ${p[1]} lpm\nZona | ${zn(p[1])}`]), P.t, H - P.b); }
   for (const [t, al] of [[t0, "start"], [(t0 + t1) / 2, "middle"], [t1, "end"]]) { const tt = E("text", { x: x(t), y: H - 4, class: "hrt", "text-anchor": al }); tt.textContent = `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(Math.round(t % 60)).padStart(2, "0")}`; svg.append(tt); }
   const zMax = Math.max(1, ...hr.zonas.map((z) => z.min)), zTot = hr.zonas.reduce((q, z) => q + z.min, 0) || 1;
   const k = hr.kcal;

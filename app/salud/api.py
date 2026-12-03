@@ -671,4 +671,5 @@ def _push_test(c, q, b, s):
     from . import push as P
     if not PUSH_DIR:
         raise ValidationError("Los avisos solo funcionan en el servidor")
-    return {"enviados": P.notify(PUSH_DIR, c, "Salud", "Aviso de prueba", "/")}
+    res = P.test(PUSH_DIR, c)
+    return {"enviados": sum(1 for x in res if x["ok"]), "dispositivos": res}

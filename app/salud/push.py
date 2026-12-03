@@ -75,7 +75,11 @@ def vapid(base_dir):
     return key, _b64(pub)
 
 
-def _jwt(key, aud, sub="mailto:avisos@salud.local"):
+# «sub» tiene que ser un mailto: o una https:// de verdad: Apple rechaza el aviso (403 BadJwtToken) con un dominio inventado
+SUB = os.environ.get("SALUD_PUSH_SUB") or "https://salud.eulogioqt.com"
+
+
+def _jwt(key, aud, sub=SUB):
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec, utils
     h = _b64(json.dumps({"typ": "JWT", "alg": "ES256"}).encode())
@@ -104,8 +108,9 @@ def _encrypt(sub, data: bytes):
     return salt + struct.pack(">IB", 4096, len(as_pub)) + as_pub + body
 
 
-def send(base_dir, sub, title, body, url="/", tag=None):
-    """Manda un aviso a una suscripción. Devuelve el código HTTP (404/410 = ya no existe: hay que borrarla)."""
+def send(base_dir, sub, title, body, url="/", tag=None, detail=False):
+    """Manda un aviso a una suscripción. Devuelve el código HTTP (404/410 = ya no existe: hay que borrarla).
+    Con detail=True, (código, motivo que da el servicio de avisos) para poder ver por qué falla."""
     key, pub = vapid(base_dir)
     ep = sub["endpoint"]
     aud = "/".join(ep.split("/")[:3])
@@ -115,9 +120,16 @@ def send(base_dir, sub, title, body, url="/", tag=None):
         "Authorization": "vapid t=%s, k=%s" % (_jwt(key, aud), pub)})
     try:
         with urllib.request.urlopen(req, timeout=15) as r:
-            return r.status
+            return (r.status, "") if detail else r.status
     except urllib.error.HTTPError as e:
-        return e.code
+        why = ""
+        try:
+            why = e.read(300).decode("utf-8", "replace").strip()
+        except Exception:
+            pass
+        return (e.code, why) if detail else e.code
+    except OSError as e:
+        return (0, str(e)[:200]) if detail else 0
 
 
 # ------------------------------------------------------------------ suscripciones y ajustes (en la BD de cada persona) ---
@@ -188,6 +200,18 @@ def notify(base_dir, conn, title, body, url="/", tag=None, key=None):
     if key:
         conn.execute("INSERT OR IGNORE INTO push_log(key, ts) VALUES(?,?)", (key, ts()))
     return n
+
+
+def test(base_dir, conn):
+    """Aviso de prueba a cada dispositivo, con lo que responde su servicio de avisos (Apple, Google, Mozilla)."""
+    out = []
+    for s in rows(conn.execute("SELECT * FROM push_subs")):
+        code, why = send(base_dir, s, "Salud", "Aviso de prueba", "/", "prueba", detail=True)
+        host = s["endpoint"].split("/")[2]
+        if code in (404, 410):
+            conn.execute("DELETE FROM push_subs WHERE endpoint=?", (s["endpoint"],))
+        out.append({"servicio": host, "codigo": code, "motivo": why, "ok": 200 <= code < 300, "ua": (s.get("ua") or "")[:120]})
+    return out
 
 
 # ------------------------------------------------------------------ qué avisar (cada minuto) ---

@@ -172,13 +172,19 @@ function periodLine(R, o) {
   return h("div", { class: "pline" + (o.cls ? " " + o.cls : "") },
     R.all ? null : h("button", { class: "icon-btn", disabled: !R.canPrev, onclick: () => o.onMove(R.off - 1), title: "Anterior" }, icon("left")),
     dp ? h("button", { class: "dh-cal icon-btn", title: "Elegir en el calendario", onclick: () => { try { dp.showPicker(); } catch (_) { dp.focus(); dp.click(); } } }, icon("cal"), dp) : null,
-    h("div", { class: "pl-c" }, h("b", null, R.all ? "Todo" : R.label), o.sub ? h("span", null, o.sub) : null),
+    h("div", { class: "pl-c" }, h("b", null, R.all ? "Todo" : plLabel(R)), o.sub ? h("span", null, o.sub) : null),
     R.all ? null : h("button", { class: "icon-btn", disabled: !R.canNext, onclick: () => o.onMove(R.off + 1), title: "Siguiente" }, icon("right")),
     h("span", { class: "grow" }),
     !R.all && R.off !== 0 && !o.noCur ? h("button", { class: "btn ghost sm", onclick: () => o.onMove(0) }, R.gran === "semana" ? "Esta semana" : R.gran === "mes" ? "Este mes" : "Este año") : null,
     gsel, o.extra || null);
 }
-const perSub = (R) => R.all ? `desde ${dateLabel(R.from, { day: "numeric", month: "short", year: "numeric" })}` : R.to < R.end ? `hasta hoy · día ${daysBetween(R.from, R.to) + 1} de ${daysBetween(R.from, R.end) + 1}` : `${dateLabel(R.from, { day: "numeric", month: "short" })} – ${dateLabel(R.end, { day: "numeric", month: "short" })}`;
+// En la línea, el mes abreviado («Dic 2026») para que quepa en móviles estrechos
+// y las semanas lejanas por sus días («9–15 nov»)
+const monS = (d) => new Date(d + "T12:00").toLocaleDateString("es-ES", { month: "short" }).replace(".", "");
+const plLabel = (R) => R.gran === "mes" ? cap1(monS(R.from)) + " " + R.from.slice(0, 4)
+  : R.gran === "semana" && R.off < -1 ? (R.from.slice(5, 7) === R.end.slice(5, 7) ? `${+R.from.slice(8)}–${+R.end.slice(8)} ${monS(R.end)}` : `${+R.from.slice(8)} ${monS(R.from)} – ${+R.end.slice(8)} ${monS(R.end)}`)
+  : R.gran === "semana" && R.off === -1 ? "Semana pasada" : R.label;
+const perSub = (R) => R.gran === "semana" && R.off < -1 ? `hace ${-R.off} semanas` : R.all ? `desde ${dateLabel(R.from, { day: "numeric", month: "short", year: "numeric" })}` : R.to < R.end ? `día ${daysBetween(R.from, R.to) + 1} de ${daysBetween(R.from, R.end) + 1}` : `${dateLabel(R.from, { day: "numeric", month: "short" })} – ${dateLabel(R.end, { day: "numeric", month: "short" })}`;
 // La web vigila la revisión de la BD: cambios hechos desde el chat aparecen solos.
 setInterval(async () => {
   if (document.hidden) return;
@@ -3274,10 +3280,28 @@ async function fcDaySheet(d) {
   const full = [navBar(d, (d2) => d2 <= todayISO() && fcDaySheet(d2)), ...body];
   if (FCD_SH && FCD_SH.el.isConnected) FCD_SH.set("Pulsaciones", full, null, { wide: true }); else FCD_SH = sheet("Pulsaciones", full, null, { wide: true, key: "fcday" });
 }
-// Gráficas de línea: franjas invisibles a todo lo alto, cada una con su dato, para el tooltip (ratón y dedo)
-function svgTips(svg, items, H) {
-  const NS = "http://www.w3.org/2000/svg";
-  for (const [x, w, txt] of items) { const r = document.createElementNS(NS, "rect"); r.setAttribute("x", x); r.setAttribute("y", 0); r.setAttribute("width", Math.max(1, w)); r.setAttribute("height", H); r.setAttribute("class", "tz"); r.setAttribute("data-tip", txt); svg.append(r); }
+// Gráficas de línea (pulso del día, pulso del entreno): como peso y pasos, línea vertical y punto en la muestra más
+// cercana, con el tooltip encima. Ratón: al pasar. Dedo: al tocar, sigue al deslizar de lado y se quita al soltar.
+// pts: [[x, y, texto], …] en coordenadas del viewBox (x ordenadas); y0–y1: alto de la línea vertical.
+function lineScrub(svg, W, pts, y0, y1) {
+  if (!pts.length) return;
+  const NS = "http://www.w3.org/2000/svg", E = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
+  const vl = E("line", { y1: y0, y2: y1, class: "lsc-l", "vector-effect": "non-scaling-stroke" }), dot = E("ellipse", { rx: 4.5, ry: 4.5, class: "lsc-p", "vector-effect": "non-scaling-stroke" }), grp = E("g", { class: "lsc hidden" });
+  grp.append(vl, dot); svg.append(grp);
+  const move = (ev) => {
+    const r = svg.getBoundingClientRect(); if (!r.width) return;
+    const cx = (ev.clientX - r.left) / r.width * W;
+    let lo = 0, hi = pts.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (pts[m][0] < cx) lo = m; else hi = m; }
+    const p = Math.abs(pts[lo][0] - cx) <= Math.abs(pts[hi][0] - cx) ? pts[lo] : pts[hi];
+    const vb = svg.viewBox.baseVal;  // con preserveAspectRatio="none" el punto se estiraría: se compensa
+    dot.setAttribute("rx", 4.5 * vb.width / r.width); dot.setAttribute("ry", 4.5 * vb.height / r.height);
+    vl.setAttribute("x1", p[0]); vl.setAttribute("x2", p[0]); dot.setAttribute("cx", p[0]); dot.setAttribute("cy", p[1]); grp.classList.remove("hidden");
+    showTipAt(p[2], dot, ev.pointerType === "mouse" ? null : svg);
+  };
+  const leave = () => { grp.classList.add("hidden"); hideTip(); };
+  svg.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") move(e); });
+  svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") leave(); });
+  touchHold(svg, move, leave);
 }
 function fcDayChart(r) {
   const pts = r.serie.map(([t, v]) => [(+t.slice(0, 2) * 60 + +t.slice(3, 5)) / 1440, v]);
@@ -3291,12 +3315,10 @@ function fcDayChart(r) {
   for (const [x, v] of pts) { const X = x * W, Y = H - ((v - lo) / (hi - lo)) * H; path += (prev != null && x - prev < 5 / 1440 ? "L" : "M") + X.toFixed(1) + "," + Y.toFixed(1); prev = x; }
   svg.append(el("path", { d: path, class: "fcd-l" }));
   for (const hh of [0, 6, 12, 18, 24]) { const t = el("text", { x: Math.min(W - 14, Math.max(0, hh / 24 * W)), y: H + 13, class: "fcd-t" }); t.textContent = String(hh).padStart(2, "0"); svg.append(t); }
-  // Tooltip por tramos de 10 min: media, mín. y máx., y si era sueño o entreno
+  // Tooltip: cada muestra (hora y lpm) y si era sueño o entreno, con la línea vertical que sigue al ratón o al dedo
   const mm = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5), inW = (ws, m) => (ws || []).find((w) => m >= mm(w.inicio) && m < mm(w.fin));
-  const B = {}; for (const [t, v] of r.serie) { const k = Math.floor(mm(t) / 10); (B[k] ||= []).push(v); }
-  const hm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  svgTips(svg, Object.entries(B).map(([k, vs]) => { const m0 = +k * 10, av = Math.round(vs.reduce((a, x) => a + x, 0) / vs.length), w = inW(r.entrenos, m0 + 5), sl = inW(r.sueno, m0 + 5);
-    return [m0 / 1440 * W, 10 / 1440 * W, `${hm(m0)}–${hm(Math.min(1439, m0 + 10))}${w ? " · " + (w.titulo || "entreno") : sl ? " · durmiendo" : ""}\nMedia | ${av} lpm` + (vs.length > 1 ? `\nMín. – máx. | ${Math.min(...vs)}–${Math.max(...vs)} lpm` : "")]; }), H);
+  lineScrub(svg, W, r.serie.map(([t, v]) => { const m = mm(t), w = inW(r.entrenos, m), sl = inW(r.sueno, m);
+    return [m / 1440 * W, H - ((v - lo) / (hi - lo)) * H, `${t.slice(0, 5)}${w ? " · " + (w.titulo || "entreno") : sl ? " · durmiendo" : ""}\nPulso | ${v} lpm`]; }), 0, H);
   return svg;
 }
 // Recuperación (con reloj): cada mañana, la HRV y el pulso dormido frente a tu media de 30 noches, más la puntuación del sueño
@@ -4626,32 +4648,70 @@ function pushParamSheet(k, v, save) {
       if (num) b[k + (a.dias != null ? "_dias" : "_faltan")] = parseNum(num.value);
       try { await save(b); sh.close(); } catch (e) { toast(e.message, { error: true }); } } }, "Guardar")], { center: true });
 }
+// Activar los avisos en este dispositivo (pide permiso, se suscribe y lo guarda). Devuelve true si quedan activados.
+const pushCan = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+async function pushOn(clave) {
+  if ((await Notification.requestPermission()) !== "granted") return false;
+  const reg = await navigator.serviceWorker.ready;
+  const s_ = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(clave || (await api("GET", "/api/push")).clave) });
+  await api("POST", "/api/push/subscribe", { sub: s_.toJSON(), ua: navigator.userAgent });
+  return true;
+}
+// Prueba (para depurar; luego irá en el panel de administración): dice qué ha respondido el servicio de avisos de cada dispositivo
+async function pushTest() {
+  const r = await api("POST", "/api/push/test", {});
+  const bad = (r.dispositivos || []).filter((x) => !x.ok);
+  if (!bad.length) return toast(r.enviados ? `Aviso enviado a ${r.enviados} dispositivo${r.enviados > 1 ? "s" : ""}` : "No hay dispositivos con avisos");
+  const svc = (x) => /apple/.test(x.servicio) ? "Apple" : /google/.test(x.servicio) ? "Google" : /mozilla/.test(x.servicio) ? "Mozilla" : x.servicio;
+  toast(bad.map((x) => `${svc(x)}: ${x.codigo || "sin conexión"}${x.motivo ? " · " + x.motivo.slice(0, 80) : ""}`).join(" · ") + (r.enviados ? ` (${r.enviados} bien)` : ""), { error: true });
+}
 async function pushSheet() {
   const d = await api("GET", "/api/push");
-  const can = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const can = pushCan();
   const sub = can ? await pushSub().catch(() => null) : null;
   const sh = sheet("Avisos", [], null, { sub: "Llegan aunque la app esté cerrada" });
   const draw = (on) => {
     // Los que tienen hora (y umbral) se cambian pulsando en el texto
-    const sw = (k, v) => h("div", { class: "pf-sw" + (v.ajustes ? " cfg" : "") },
+    const sw = (k, v) => h("div", { class: "pf-sw" + (on ? "" : " off") },
       v.ajustes ? h("button", { class: "grow pf-cfg", onclick: () => pushParamSheet(k, v, async (nv) => { d.avisos = (await api("PUT", "/api/push", nv)).avisos; draw(on); }) },
-        h("b", null, v.titulo), h("span", null, v.cuando, " ›")) : h("span", { class: "grow" }, h("b", null, v.titulo), h("span", null, v.cuando)),
-      h("input", { type: "checkbox", checked: v.on, disabled: !on, "aria-label": v.titulo, onchange: async (e) => { await act(() => api("PUT", "/api/push", { [k]: e.target.checked })); } }));
+        h("b", null, v.titulo), h("span", null, v.cuando, "\u00a0›")) : h("span", { class: "grow pf-cfg" }, h("b", null, v.titulo), h("span", null, v.cuando)),
+      h("input", { type: "checkbox", class: "mv-sw", checked: v.on, disabled: !on, "aria-label": v.titulo, onchange: async (e) => { v.on = e.target.checked; await act(() => api("PUT", "/api/push", { [k]: e.target.checked })); } }));
+    const denied = can && Notification.permission === "denied";
+    const state = !can ? "Este navegador no admite avisos. En iPhone: añade la web a la pantalla de inicio y ábrela desde ahí."
+      : denied ? "Bloqueados: actívalos en los ajustes del navegador o del móvil." : on ? "Activados" : "Desactivados";
     sh.set("Avisos", [
-      h("div", { class: "pf-dev" }, h("div", { class: "grow" }, h("b", null, "En este dispositivo"),
-        h("span", null, !can ? "Este navegador no admite avisos. En iPhone: añade la web a la pantalla de inicio y ábrela desde ahí." : Notification.permission === "denied" ? "Bloqueados en el navegador: actívalos en sus ajustes." : on ? "Activados" : "Desactivados")),
-        can && Notification.permission !== "denied" ? h("button", { class: "btn sm" + (on ? "" : " primary"), onclick: async () => {
+      h("div", { class: "pf-dev" + (on ? " on" : "") },
+        h("span", { class: "pf-ic" }, icon("bell")),
+        h("div", { class: "grow" }, h("b", null, "En este dispositivo"), h("span", null, state)),
+        can && !denied ? h("button", { class: "btn sm" + (on ? "" : " primary"), onclick: async () => {
           try {
             if (on) { const s_ = await pushSub(); if (s_) { await api("POST", "/api/push/unsubscribe", { endpoint: s_.endpoint }); await s_.unsubscribe(); } draw(false); return; }
-            if ((await Notification.requestPermission()) !== "granted") return draw(false);
-            const reg = await navigator.serviceWorker.ready;
-            const s_ = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(d.clave) });
-            await api("POST", "/api/push/subscribe", { sub: s_.toJSON(), ua: navigator.userAgent }); draw(true);
+            draw(await pushOn(d.clave));
           } catch (e) { toast(e.message, { error: true }); }
         } }, on ? "Desactivar" : "Activar") : null),
+      on ? h("button", { class: "btn sm pf-test", onclick: () => pushTest().catch((e) => toast(e.message, { error: true })) }, "Mandar un aviso de prueba") : null,
+      h("div", { class: "sec-t" }, "Qué avisos"),
       h("div", { class: "pf-sws" }, Object.entries(d.avisos).map(([k, v]) => sw(k, v))),
-      on ? h("button", { class: "btn", onclick: async () => { const r = await api("POST", "/api/push/test", {}); toast(r.enviados ? "Aviso enviado" : "No se pudo enviar", { error: !r.enviados }); } }, "Probar") : null,
-      h("div", { class: "note" }, d.dispositivos > (on ? 1 : 0) ? `Activados también en ${d.dispositivos - (on ? 1 : 0)} dispositivo(s) más.` : "Cada aviso se decide en el momento: si ya está apuntado, no llega.")]);
+      h("div", { class: "note" }, (d.dispositivos > (on ? 1 : 0) ? `Activados también en ${d.dispositivos - (on ? 1 : 0)} dispositivo(s) más. ` : "") + "Cada aviso se decide en el momento: si ya está apuntado, no llega.")]);
   };
   draw(!!sub);
+}
+// Una sola vez: si este dispositivo puede recibir avisos y no los tiene, se pregunta. La respuesta (sí o no) se guarda en
+// tu cuenta (nota «avisos_pregunta») y ya no vuelve a salir; se pueden cambiar cuando quieras en Perfil → Avisos.
+async function pushAsk() {
+  if (!pushCan() || Notification.permission === "denied" || S.sheetOpen) return;
+  if (/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone && !matchMedia("(display-mode: standalone)").matches) return;  // en iPhone solo desde la pantalla de inicio
+  if (await pushSub().catch(() => null)) return;
+  const n = await api("GET", "/api/notes/avisos_pregunta").catch(() => null);
+  if (!n || (n.body || "").trim()) return;
+  const save = (v) => api("PUT", "/api/notes/avisos_pregunta", { body: v + " " + todayISO() }).catch(() => {});
+  const sh = sheet("¿Activar los avisos?", [
+    h("div", { class: "pf-ask" }, h("span", { class: "pf-ic big" }, icon("bell")),
+      h("p", null, "Te avisa la app aunque esté cerrada: la píldora y los suplementos a su hora, un entreno del reloj sin subir a Hevy y los días sin cerrar."),
+      h("p", { class: "faint sm" }, "Solo si hace falta: si ya lo has apuntado, no llega. Puedes elegir cuáles o quitarlos en Perfil → Avisos."))],
+    [h("button", { class: "btn ghost", onclick: async () => { await save("no"); sh.close(); } }, "Ahora no"), h("span", { class: "grow" }),
+      h("button", { class: "btn primary", onclick: async () => {
+        try { const ok = await pushOn(); await save(ok ? "sí" : "no"); sh.close(); toast(ok ? "Avisos activados" : "Sin permiso para avisar: puedes activarlos en Perfil → Avisos", { error: !ok }); }
+        catch (e) { toast(e.message, { error: true }); }
+      } }, "Activar")], { center: true });
 }

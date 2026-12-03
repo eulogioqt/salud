@@ -3432,3 +3432,21 @@ svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
 /* «Días» al final de la línea del periodo dentro de las fichas de Evolución */
 .pg-dbtn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .pg-dbtn svg { width: 16px; height: 16px; color: var(--accent); }
+
+/* Línea vertical y punto que siguen al ratón o al dedo en las gráficas de pulso */
+.lsc.hidden { display: none; } .lsc-l { stroke: var(--faint); stroke-width: 1; stroke-dasharray: 3 3; } .lsc-p { fill: #d9473f; stroke: var(--surface); stroke-width: 2; }
+.pline .pl-c span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 360px) { .pline { gap: 2px; } .pline .pg-sel { padding-left: 10px; padding-right: 24px; } }
+
+/* Avisos: el dispositivo arriba (icono, estado y botón) y la lista en una tarjeta con interruptores */
+.pf-dev { padding: 12px 14px; border-radius: 14px; margin-bottom: 8px; background: var(--surface); }
+.pf-dev .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pf-ic { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--surface-2); color: var(--muted); flex: none; }
+.pf-ic svg { width: 18px; height: 18px; } .pf-dev.on .pf-ic { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+.pf-test { width: 100%; justify-content: center; margin-bottom: 2px; }
+.pf-sws { border: 1px solid var(--line); border-radius: 14px; padding: 0 14px; margin-bottom: 12px; }
+.pf-sw { padding: 12px 0; } .pf-sw:last-child { border-bottom: 0; }
+.pf-sw .pf-cfg { display: grid; gap: 2px; min-width: 0; } .pf-sw.off .pf-cfg { opacity: .55; }
+.pf-sw .mv-sw:disabled { opacity: .45; cursor: default; }
+.pf-ask { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 4px 4px 0; } .pf-ask p { margin: 0; line-height: 1.45; }
+.pf-ic.big { width: 52px; height: 52px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } .pf-ic.big svg { width: 26px; height: 26px; }
