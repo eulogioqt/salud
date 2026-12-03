@@ -3412,3 +3412,5 @@ svg rect.tz { fill: transparent; } svg rect.tz:hover { fill: color-mix(in srgb, 
 svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
 /* Pasos del periodo: con muchas barras (mes, trimestre, año), más juntas */
 .swk.many, .swk-x.many { gap: 2px; } .swk.many .sw i { border-radius: 2px 2px 1px 1px; }
+/* Hueco mientras carga (mismo alto que lo que viene), con el brillo de carga */
+.sk-box { min-height: 380px; background: linear-gradient(90deg, var(--surface) 25%, color-mix(in srgb, var(--surface-2) 70%, var(--surface)) 50%, var(--surface) 75%); background-size: 200% 100%; animation: skl 1.2s ease-in-out infinite; }

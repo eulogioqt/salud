@@ -117,7 +117,7 @@ async function refresh() {
   else if (S.view === "progreso") {
     // Si algo cambió en la BD (rev distinta), lo guardado de todos los periodos ya no vale
     const rv = (await api("GET", "/api/rev")).rev;
-    if (rv !== PROG.rev) { PROG.rev = rv; PROG.data = {}; PROG.wait = {}; S.evoCache = {}; }
+    if (rv !== PROG.rev) { PROG.rev = rv; PROG.data = {}; PROG.wait = {}; PROG.st = null; S.evoCache = {}; }
     S.progress = (await progLoad(S.progDays)).progress;
   }
   const r = await api("GET", "/api/rev"); S.rev = r.rev;
@@ -133,9 +133,11 @@ function progLoad(days) {
   if (c && Date.now() - c.t < PROG.TTL) return Promise.resolve(c);
   if (PROG.wait[days]) return PROG.wait[days];
   const opt = (u) => api("GET", u).catch(() => null);
-  const pr = Promise.all([api("GET", `/api/progress?days=${days}&weeks=12`), opt("/api/sleep?dias=" + days), opt("/api/fc?dias=" + days), opt("/api/recuperacion?dias=" + days)])
-    .then(([progress, sleep, fc, rec]) => {
-      const v = { t: Date.now(), progress, sleep, fc, rec }; PROG.data[days] = v;
+  PROG.st ||= opt("/api/state?date=" + todayISO());  // el día de hoy (para los récords de pasos), uno para todos los periodos
+  const pr = Promise.all([api("GET", `/api/progress?days=${days}&weeks=12`), opt("/api/sleep?dias=" + days), opt("/api/fc?dias=" + days), opt("/api/recuperacion?dias=" + days),
+    opt(`/api/pasos/stats?date=${todayISO()}&periodo=${days}`), PROG.st])
+    .then(([progress, sleep, fc, rec, pasos, st]) => {
+      const v = { t: Date.now(), progress, sleep, fc, rec, pasos, st }; PROG.data[days] = v;
       const C = (S.evoCache ||= {}); C["sleep" + days] = sleep; C["fc" + days] = fc; C["rec" + days] = rec;
       return v;
     }).finally(() => { delete PROG.wait[days]; });
@@ -901,7 +903,10 @@ function blockBars(hrs, today, en) {
 }
 // Pasos: datos comunes de las fichas (rachas, semanas, récords) a partir de /api/pasos/stats
 async function stepsData(st, periodo) {
-  const d = await api("GET", "/api/pasos/stats?date=" + st.date + (periodo ? "&periodo=" + periodo : ""));
+  return stepsPrep(await api("GET", "/api/pasos/stats?date=" + st.date + (periodo ? "&periodo=" + periodo : "")), st);
+}
+function stepsPrep(d0, st) {
+  const d = { ...d0 };
   const goal = d.goal || 8000, byDate = Object.fromEntries(d.days.map((x) => [x.date, x.steps]));
   let cur = 0, k = byDate[st.date] >= goal ? st.date : addDays(st.date, -1);
   while (byDate[k] >= goal) { cur++; k = addDays(k, -1); }
@@ -3408,7 +3413,8 @@ let PG_RELOAD = false;
 const PG_CTL = {};
 function pgSheet(title, body, reopen) {
   const seg = reopen ? periodSeg("pg-per", () => { const c = PG_CTL[title]; return c && c.el.querySelector(".sheet-b"); },
-    async () => { await refresh(); PG_RELOAD = true; try { await reopen(S.progress); } finally { PG_RELOAD = false; } }) : null;
+    async () => { await refresh(); const c = PG_CTL[title]; if (!c || !c.el.isConnected) return;  // cerrada mientras cargaba: no se vuelve a abrir
+      PG_RELOAD = true; try { await reopen(S.progress); } finally { PG_RELOAD = false; } }) : null;
   const full = [seg, ...[body].flat()].filter(Boolean), ex = PG_CTL[title];
   if (PG_RELOAD && ex && ex.el.isConnected) { ex.set(title, full, null, { wide: true }); return ex; }
   return (PG_CTL[title] = sheet(title, full, null, { wide: true, key: "mas:" + title }));
@@ -3820,7 +3826,10 @@ async function stepsMore(hist, goal) {
   const wavg = wd.map((L) => (L.length ? L.reduce((a, b) => a + b, 0) / L.length : null)), wmx = Math.max(goal, ...wavg.filter((x) => x != null)) * 1.05;
   const bestWd = wavg.indexOf(Math.max(...wavg.filter((x) => x != null)));
   const WD = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
-  const recBox = h("div", null, h("div", { class: "muted sm", style: { padding: "8px 0" } }, "Cargando…"));
+  // La semana/mes/… y las rachas: de lo ya cargado para este periodo (al momento); si aún no está, un hueco del mismo tamaño cargando
+  const pc = PROG.data[S.progDays], fill = (st, raw) => { if (!st || !raw) return null; return stepsRecords(st, stepsPrep(raw, st)); };
+  const ready = pc && fill(pc.st, pc.pasos);
+  const recBox = h("div", null, ...(ready || [h("div", { class: "sgrid" }, h("div", { class: "card panel flat sk-box" }), h("div", { class: "card panel flat sk-box" }))]));
   pgSheet("Pasos", [
     pgDays("los pasos y el gasto de cada día", () => openStepsDay(lastD ? lastD.date : todayISO())),
     h("div", { class: "kpis k3" },
@@ -3834,10 +3843,10 @@ async function stepsMore(hist, goal) {
         h("div", { class: "wdb-t" }, h("i", { class: x != null && x >= goal ? "ok" : "", style: { height: x == null ? "0" : Math.max(3, (100 * x) / wmx) + "%" } })),
         h("span", null, WD[i]))))),
   ], (P2) => stepsMore(P2.history, P2.steps_goal));
-  // La semana en curso y las rachas y récords de siempre (con los datos de hoy)
+  if (ready) return;
   try {
-    const st = await api("GET", "/api/state?date=" + todayISO()), d = await stepsData(st, S.progDays);
-    recBox.replaceChildren(...stepsRecords(st, d));
+    const v = await progLoad(S.progDays), r = fill(v.st, v.pasos);
+    if (r) recBox.replaceChildren(...r); else recBox.remove();
   } catch (e) { recBox.remove(); }
 }
 // Calibración del gasto (Progreso): lo que dicen tus pesajes frente a lo que calcula el modelo
