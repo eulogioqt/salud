@@ -49,3 +49,9 @@ Zepp escribe en Health Connect una pulsación por minuto aunque el reloj mida m�
 - Notificaciones en el móvil (PWA con Web Push o app con Capacitor).
 - Revisar productos con Open Food Facts; catálogo de ejercicios de Hevy y Strength Level.
 - SSE para que la web se actualice sola.
+
+## Mi Fitness (Xiaomi) leyendo de la cuenta de Xiaomi (mirarlo en casa)
+Para Raquel: Mi Fitness en Apple Salud solo escribe el pulso por horas (mín. y máx.), el sueño sin fases («en cama») y nada de pulso en reposo, HRV ni SpO₂. En la nube de Xiaomi está todo.
+- Xiaomi no tiene API pública. Existe una librería no oficial ([mifit](https://pypi.org/project/mifit/)) que entra con un QR en la cuenta de Xiaomi y lee el pulso por medida, el sueño con fases, el reposo…
+- Riesgos: el permiso que guarda (passToken) vale para toda la cuenta de Xiaomi, no solo la salud, y dura mucho; habría que guardarlo cifrado en el servidor. Es ingeniería inversa: puede romperse cuando Xiaomi cambie algo.
+- Alternativa oficial pero a mano: account.xiaomi.com → Privacidad → Gestión de datos → Mi Fitness → descargar. Serviría para importar el historial de vez en cuando.

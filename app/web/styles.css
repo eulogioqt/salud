@@ -3451,3 +3451,15 @@ svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
 .pf-ask { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 4px 4px 0; } .pf-ask p { margin: 0; line-height: 1.45; }
 .pf-ic.big { width: 52px; height: 52px; background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); } .pf-ic.big svg { width: 26px; height: 26px; }
 .fcd-rg { fill: color-mix(in srgb, #d9473f 55%, transparent); }
+
+/* Ajustes: grupos de filas como en los ajustes del móvil */
+.set-list { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.set-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; text-decoration: none; }
+.set-row:last-child { border-bottom: 0; } .set-row.tap { cursor: pointer; } .set-row.tap:hover { background: var(--surface-2); }
+.set-row .grow { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .set-row .grow b { font-weight: 600; font-size: 14.5px; } .set-row .grow > span { font-size: 12.5px; color: var(--muted); }
+.set-row .chev { color: var(--faint); display: flex; } .set-row .chev svg { width: 16px; height: 16px; }
+.set-val { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.set-in { border: 1px solid transparent; background: var(--surface-2); border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 14.5px; color: var(--text); width: 84px; text-align: right; }
+.set-in[type=date] { width: auto; text-align: left; } .set-in:focus { outline: none; border-color: var(--accent); background: var(--surface); }
+.set-seg { flex: none; } .set-seg button { padding: 6px 12px; }
+.set-more { display: flex; align-items: center; gap: 4px; margin: 8px 2px 0; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; } .set-more svg { width: 14px; height: 14px; }

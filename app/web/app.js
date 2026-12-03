@@ -4278,38 +4278,65 @@ async function welcomeSheet() {
   };
   draw();
 }
+// Ajustes, como los del móvil: grupos de filas (nombre a la izquierda, valor a la derecha) que se guardan al cambiarlos.
+// La cuenta (sesión, conexiones con agentes) está en Perfil; aquí solo lo que afina la app.
 async function settingsSheet() {
   const data = await api("GET", "/api/settings");
   const tg = data.current_target || {}, st = data.settings;
-  const prof = [["altura_cm", "Altura (cm)"], ["fecha_nacimiento", "Fecha de nacimiento"], ["sexo", "Sexo (H/M)"], ["peso_estimado_kg", "Peso estimado sin pesajes (kg)"], ]
-    .map(([k, l]) => [k, l, k === "fecha_nacimiento" ? h("input", { class: "input", type: "date", value: st[k] || "" }) : h("input", { class: "input" + (k === "sexo" ? "" : " num"), value: st[k] })]);
-  // Historial de objetivos como lista (una tabla no cabe en el móvil)
-  const hist = h("div", { class: "thist" }, [...data.targets].reverse().map((t) => h("div", { class: "thist-r" },
+  let sh = null;
+  const save = async (body, msg = "Guardado") => { try { const r = await api("PUT", "/api/settings", body); Object.assign(st, r); toast(msg); return true; } catch (e) { toast(e.message, { error: true }); return false; } };
+  const row = (label, sub, ctl, onclick) => h(onclick ? "button" : "label", { class: "set-row" + (onclick ? " tap" : ""), onclick },
+    h("span", { class: "grow" }, h("b", null, label), sub ? h("span", null, sub) : null), ctl, onclick ? h("span", { class: "chev" }, icon("right")) : null);
+  const unitIn = (k, unit, ph) => { const inp = h("input", { class: "set-in num", inputMode: "decimal", value: st[k] ? String(st[k]).replace(".", ",") : "", placeholder: ph || "—" });
+    inp.addEventListener("change", () => { const v = parseNum(inp.value); save({ [k]: v == null ? "" : String(v) }); });
+    return h("span", { class: "set-val" }, inp, h("span", { class: "faint" }, unit)); };
+  const age = () => { const b = st.fecha_nacimiento; if (!b) return null; const t = todayISO(); return +t.slice(0, 4) - +b.slice(0, 4) - (t.slice(5) < b.slice(5) ? 1 : 0); };
+  const birth = h("input", { class: "set-in", type: "date", max: todayISO(), value: st.fecha_nacimiento || "" });
+  const ageTx = h("span", null, age() != null ? `${age()} años` : "Para la edad");
+  birth.addEventListener("change", async () => { if (await save({ fecha_nacimiento: birth.value })) ageTx.textContent = age() != null ? `${age()} años` : "Para la edad"; });
+  const sexSeg = () => h("span", { class: "seg set-seg" }, [["H", "Hombre"], ["M", "Mujer"]].map(([k, l]) =>
+    h("button", { type: "button", class: (st.sexo || "").toUpperCase() === k ? "on" : "", onclick: async (e) => { e.preventDefault(); if (await save({ sexo: k })) draw(); } }, l)));
+  // Ciclo (mujeres): la píldora se lleva como un suplemento con días de descanso; aquí, el acceso directo
+  const pills = () => (S.catalog && S.catalog.foods || []).filter((f) => !f.deleted && /p[ií]ldora/i.test(f.name || ""));
+  const pillSub = (f) => { const c = /^(\d+)\+(\d+)$/.exec(f.supp_cycle || ""); return [c ? `${c[1]} días sí y ${c[2]} de descanso` : "Cada día", f.supp_time ? "a las " + f.supp_time.slice(0, 5) : null,
+    f.hidden ? "oculta" : f.supp_notify === 0 ? "sin aviso" : "con aviso"].filter(Boolean).join(" · "); };
+  const cycle = () => {
+    const ps = pills();
+    return [h("div", { class: "sec-t" }, "Ciclo"),
+      h("div", { class: "set-list" }, ps.length ? ps.map((f) => row(f.name, pillSub(f), null, () => foodEditor(f)))
+        : row("Píldora", "Recordatorio a su hora, con su semana de descanso", h("span", { class: "lnk" }, "Añadir"), async () => {
+          const f = await act(() => api("POST", "/api/supplements/catalog/pildora", {}), "Píldora añadida");
+          if (f) { await loadCatalog().catch(() => {}); draw(); const fo = pills()[0]; if (fo) foodEditor(fo); } })),
+      h("div", { class: "note" }, "Toca la píldora para cambiar los días de toma y de descanso, la hora y el aviso.")];
+  };
+  const histSheet = () => sheet("Historial de objetivos", h("div", { class: "thist" }, [...data.targets].reverse().map((t) => h("div", { class: "thist-r" },
     h("span", { class: "thist-d" }, dateLabel(t.valid_from, { day: "numeric", month: "short", year: "numeric" })),
     h("span", { class: "grow" }, t.mode === "gasto"
       ? `Según tu gasto · ${signed(t.kcal_offset || 0)} kcal · P ${fmt(t.protein_per_kg, 1)} g/kg · G ${fmt(((t.fat_min_pct || 0) + (t.fat_max_pct || 0)) / 2)} %`
       : `Fijo · ${fmt(t.kcal)} kcal · P ${fmt(t.protein_g)} g · G ${fmt(((t.fat_min_g || 0) + (t.fat_max_g || t.fat_min_g || 0)) / 2)} g`,
-      t.provisional ? h("span", { class: "faint" }, " · provisional") : null))));
-  const sh = sheet("Ajustes", [
-    h("div", { class: "sec-t" }, "Objetivo diario"),
-    targetCard(tg, () => { sh.close(); settingsSheet(); }),
-    h("details", { style: { marginTop: "8px" } }, h("summary", null, "Historial de objetivos"), hist),
-    h("div", { class: "sec-t" }, "Perfil para el gasto estimado"),
-    h("div", { class: "grid4" }, prof.map(([k, l, inp]) => h("div", null, h("label", { class: "f" }, l), inp))),
-    h("div", { class: "row", style: { marginTop: "8px", justifyContent: "flex-end" } }, h("button", { class: "btn", onclick: async () => {
-      const body = {}; for (const [k, , inp] of prof) body[k] = k === "sexo" ? inp.value.trim().toUpperCase() : k === "fecha_nacimiento" ? inp.value : (parseNum(inp.value) == null ? "" : String(parseNum(inp.value)));
-      await act(() => api("PUT", "/api/settings", body), "Perfil guardado"); sh.close();
-    } }, "Guardar perfil")),
-    h("div", { class: "sec-t" }, "Datos"),
-    h("div", { class: "row wrap" }, h("a", { class: "btn", href: "/api/export.zip" }, "Exportar todo (ZIP: JSON + CSV)"),
-      h("button", { class: "btn", onclick: async () => { const r = await api("POST", "/api/backup", { reason: "manual" }); toast("Copia creada: " + r.path.split(/[\\/]/).pop()); } }, "Copia de seguridad ahora")),
-    h("div", { class: "note" }, S.me ? "Las copias se guardan en el servidor, junto a tu base de datos (automáticas al arrancar y una vez al día)." : "Las copias se guardan en la carpeta Salud\\backups (automáticas al arrancar y una vez al día). La base de datos es Salud\\data\\salud.db."),
-    S.me ? h("div", { class: "sec-t" }, "Cuenta") : null,
-    S.me ? h("div", { class: "row" }, h("span", null, "Sesión iniciada como ", h("b", null, S.me.nombre || S.me.usuario)), h("span", { class: "grow" }),
-      h("button", { class: "btn", onclick: async () => { await api("POST", "/api/logout", {}); location.href = "/login"; } }, "Cerrar sesión")) : null,
-    S.me ? h("div", { class: "sec-t" }, "Agente (Claude, Codex, Gemini…)") : null,
-    S.me ? agentRow() : null,
-  ], null, { wide: true });
+      t.provisional ? h("span", { class: "faint" }, " · provisional") : null)))));
+  const draw = () => {
+    const body = [
+      h("div", { class: "sec-t" }, "Objetivo diario"),
+      targetCard(tg, () => { sh.close(); settingsSheet(); }),
+      data.targets.length > 1 ? h("button", { class: "set-more", onclick: histSheet }, "Historial de objetivos", icon("right")) : null,
+      h("div", { class: "sec-t" }, "Tu perfil"),
+      h("div", { class: "set-list" },
+        row("Altura", null, unitIn("altura_cm", "cm", "170")),
+        row("Fecha de nacimiento", ageTx, birth),
+        h("div", { class: "set-row" }, h("span", { class: "grow" }, h("b", null, "Sexo")), sexSeg()),
+        row("Peso sin pesajes", "Solo si aún no te has pesado nunca", unitIn("peso_estimado_kg", "kg"))),
+      h("div", { class: "note" }, "Sirven para calcular lo que gastas (metabolismo basal) y tus niveles de fuerza."),
+      (st.sexo || "").toUpperCase() === "M" ? cycle() : null,
+      h("div", { class: "sec-t" }, "Datos"),
+      h("div", { class: "set-list" },
+        h("a", { class: "set-row tap", href: "/api/export.zip" }, h("span", { class: "grow" }, h("b", null, "Exportar todo"), h("span", null, "Un ZIP con todo en JSON y CSV")), h("span", { class: "chev" }, icon("out"))),
+        row("Copia de seguridad ahora", S.me ? "Se hacen solas al arrancar y una vez al día, en el servidor" : "Se hacen solas al arrancar y una vez al día, en Salud\\backups", null,
+          async () => { try { const r = await api("POST", "/api/backup", { reason: "manual" }); toast("Copia creada: " + r.path.split(/[\\/]/).pop()); } catch (e) { toast(e.message, { error: true }); } })),
+    ].flat().filter(Boolean);
+    if (sh && sh.el.isConnected) sh.set("Ajustes", body, null, {}); else sh = sheet("Ajustes", body, null, {});
+  };
+  draw();
 }
 // Menú de cuenta (arriba a la derecha): nombre, Ajustes y Cerrar sesión
 // ---- Actividad: todo lo que se cambia en la cuenta y quién lo hizo (tú en la web, cada agente con su logo, el móvil).
