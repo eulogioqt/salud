@@ -680,7 +680,8 @@ def alcohol_rest(conn, days=30, end=None):
                 "acostarse_min": b, "fc": av("fc"), "hrv": av("hrv"), "recuperacion": av("rec"), "puntos": av("puntos")}
     bands = [("hasta 20 g", 0.1, 20), ("20–50 g", 20, 50), ("más de 50 g", 50, 10 ** 6)]
     tot = sum(alc.values())
-    return {"dias": [{"fecha": shift(a, i), "g": alc.get(shift(a, i), 0)} for i in range(days)], "total_g": round(tot, 1),
+    alguna = bool(alc) or bool(alcohol_by_day(conn, shift(t, -365), t))  # para que la tarjeta no desaparezca en un periodo sin beber
+    return {"alguna_vez": alguna, "dias": [{"fecha": shift(a, i), "g": alc.get(shift(a, i), 0)} for i in range(days)], "total_g": round(tot, 1),
             "dias_con": len(alc), "por_semana_g": round(tot / days * 7, 1), "kcal": round(tot * 7), "max": max(alc.items(), key=lambda x: x[1]) if alc else None,
             "sin": grp([x for x in nights if not x["g"]]), "con": grp([x for x in nights if x["g"]]),
             "por_cantidad": [{"rango": l, **(grp([x for x in nights if lo <= x["g"] < hi]) or {"noches": 0})} for l, lo, hi in bands]}

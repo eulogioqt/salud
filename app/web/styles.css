@@ -3514,3 +3514,4 @@ input[type=date], input[type=time], input[type=month] { min-width: 0; max-width:
 .alc-r:last-child { border-bottom: 0; } .alc-r > b { text-align: right; font-weight: 650; } .alc-r.alc-h { font-size: 12px; color: var(--muted); padding-top: 2px; } .alc-r.alc-h span:not(:first-child) { text-align: right; }
 .alc-hint { margin-top: 6px; }
 .set-in[type=time] { width: auto; min-width: 104px; } .cyc-b .meal-h .grow { flex: 1; }
+.pf-stats.sk b, .pf-stats.sk span { color: transparent; } .pf-stats.sk { animation: skl 1.2s ease-in-out infinite; }

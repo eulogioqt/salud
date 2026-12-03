@@ -1137,7 +1137,8 @@ def update_entry(conn, eid, data, source="web"):
     if e["deleted_at"]:
         raise ValidationError("La entrada está eliminada; restáurala primero")
     with tx(conn, "update_entry", source, e["date"], ref=eid, payload=data):
-        ensure_open(conn, e["date"])
+        if set(data) - {"alcohol_g"}:  # los gramos de alcohol se pueden poner en un día cerrado (no cambian sus kcal ni el cierre)
+            ensure_open(conn, e["date"])
         sets, args = [], []
         if "meal" in data:
             sets.append("meal=?"); args.append(_meal(data["meal"]))
@@ -1173,9 +1174,10 @@ def update_entry(conn, eid, data, source="web"):
                     sets += ["kcal_min=NULL", "kcal_max=NULL"]
             if "unit_label" in data:  # cantidad en palabras: «2 cubalitros», «media ración»
                 sets.append("unit_label=?"); args.append((data["unit_label"] or "").strip() or "ración estimada")
-            if "alcohol_g" in data:  # gramos de alcohol puro de esa bebida (lo estima el agente)
-                sets.append("alcohol_g=?"); args.append(_num(data["alcohol_g"], "gramos de alcohol", 0, 1000) if data["alcohol_g"] not in (None, "") else None)
+
             sets.append("missing=?"); args.append(json.dumps(N.nutr(**vals)["missing"]))
+        if "alcohol_g" in data:  # gramos de alcohol puro (lo apuntado a mano: lo estima el agente)
+            sets.append("alcohol_g=?"); args.append(_num(data["alcohol_g"], "gramos de alcohol", 0, 1000) if data["alcohol_g"] not in (None, "") else None)
         if sets:
             conn.execute("UPDATE entries SET %s, updated_at=? WHERE id=?" % ", ".join(sets), args + [ts(), eid])
     return entry_out(get_entry(conn, eid))

@@ -2,6 +2,10 @@
 
 Sistema de seguimiento de nutrición, peso y entrenamiento: web https://salud.eulogioqt.com con una cuenta (y una base de datos) por persona. Cada persona usa su propio Claude, que trabaja **solo con su cuenta** mediante un token personal.
 
+## Desarrollo (solo para quien toca el código)
+
+Lo acordado con Eulogio y lo enseñado como PROTOTIPO se apunta en `docs/PENDIENTES.md` en el momento y no se quita hasta que está desplegado. Leerlo al empezar cada ronda y repasarlo antes de terminarla.
+
 ## Conexión
 
 **Recomendado: conector MCP** `https://salud.eulogioqt.com/mcp` (OAuth: el usuario inicia sesión en la web y pulsa «Permitir»). Con el conector, las herramientas y las reglas de uso vienen del servidor (`app/salud/mcp.py`: herramientas e `INSTRUCTIONS`) y este documento no hace falta. Lo que sigue es el método por terminal (repo + token) para agentes sin MCP, y la referencia de comandos.

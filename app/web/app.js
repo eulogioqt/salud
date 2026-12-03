@@ -3239,8 +3239,8 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     else if (pr) { const L = Math.round(pr.media), dn = Math.min(pr.dia, L), rl = Math.round(c.stats.regla_media || 5), fo = pr.fertil ? daysBetween(pr.inicio_ultima, pr.fertil[0]) : -1;
       strip = h("div", { class: "cyc-strip" }, Array.from({ length: L }, (_, i) => h("i", { class: (i < rl ? "b" : fo >= 0 && i >= fo && i <= fo + 5 ? "f" : "") + (i === dn - 1 ? " on" : "") }))); }
     return card("♀", "#d0577e", "Ciclo", hd.big, "", hd.right ? `${hd.right[0]} ${hd.right[1]}` : hd.sub, strip, () => cycleSheet()); };
-  mk.alc = (a) => a && a.dias_con ? card("🍷", "#9b4d6a", "Alcohol y descanso", fmt(a.por_semana_g), "g/semana",
-    a.con && a.sin && a.con.recuperacion != null && a.sin.recuperacion != null ? `Recuperación ${fmt(a.con.recuperacion)} con alcohol, ${fmt(a.sin.recuperacion)} sin` : `${a.dias_con} día${a.dias_con > 1 ? "s" : ""} con alcohol ${per}`,
+  mk.alc = (a) => a && (a.dias_con || a.alguna_vez) ? card("🍷", "#9b4d6a", "Alcohol y descanso", fmt(a.por_semana_g), "g/semana",
+    a.con && a.sin && a.con.recuperacion != null && a.sin.recuperacion != null ? `Recuperación ${fmt(a.con.recuperacion)} con alcohol, ${fmt(a.sin.recuperacion)} sin` : a.dias_con ? `${a.dias_con} día${a.dias_con > 1 ? "s" : ""} con alcohol ${per}` : `Nada de alcohol ${per}`,
     sparkBars(a.dias.slice(-16).map((x) => x.g), "#9b4d6a"), () => alcoholSheet(a, R)) : null;
   const urls = { sleep: "/api/sleep?dias=", fc: "/api/fc?dias=", rec: "/api/recuperacion?dias=", ciclo: "/api/ciclo?x=", alc: "/api/alcohol?dias=" };
   for (const k of ["sleep", "fc", "rec", "ciclo", "alc"]) {
@@ -4437,12 +4437,14 @@ function viewProfile() {
   return h("div", { class: "profile" },
     h("div", { class: "pf-head" }, h("span", { class: "av xl" + (S.me ? "" : " local") }, S.me ? name[0].toUpperCase() : icon("lock")),
       h("div", null, h("b", null, name), h("span", null, S.me ? "@" + S.me.usuario : "Versión local"))),
-    (() => { // Un resumen: desde cuándo, días apuntados y cerrados, entrenos y el peso
+    (() => { // Un resumen: desde cuándo, días apuntados y cerrados, entrenos y el peso. Se pinta al momento con lo último
+      // que se cargó (sin saltos al volver a Perfil); la primera vez, un hueco del mismo alto. Luego se actualiza si cambió.
       const box = h("div", { class: "card pf-stats" });
-      const stat = (v, l) => h("div", null, h("b", { class: "num" }, v), h("span", null, l));
-      api("GET", "/api/summary").then((r) => { if (!r.since) return box.remove();
-        box.replaceChildren(stat(fmt(r.days_logged), "días apuntados"), stat(fmt(r.days_closed), "cerrados"), stat(fmt(r.workouts), "entrenos"),
-          r.weight_first != null && r.weight_last != null ? stat(signedKg(r.weight_last - r.weight_first) + " kg", "desde el " + dateLabel(r.since, { day: "numeric", month: "short" })) : null); }).catch(() => box.remove());
+      pfStatsFill(box, S.pfSum);
+      if (!S.pfSumT || Date.now() - S.pfSumT > 30000) { S.pfSumT = Date.now();
+        api("GET", "/api/summary").then((r) => { const ch = JSON.stringify(r) !== JSON.stringify(S.pfSum); S.pfSum = r;
+          document.querySelectorAll(".pf-stats").forEach((el) => { if (ch || el.classList.contains("sk")) pfStatsFill(el, r); }); })
+          .catch(() => document.querySelectorAll(".pf-stats.sk").forEach((el) => el.classList.add("hidden"))); }
       return box; })(),
     h("div", { class: "card pf-list" },
       row("out", "Informe PDF", () => reportSheet()),
@@ -4453,6 +4455,14 @@ function viewProfile() {
       S.me && S.me.admin ? row("shield", "Admin", () => { location.href = "/admin"; }) : null,
       S.me ? row("flag", "Primeros pasos", () => err(welcomeSheet())) : null),
     S.me ? h("div", { class: "card pf-list" }, row("out", "Cerrar sesión", async () => { await api("POST", "/api/logout", {}); location.href = "/login"; }, null, "danger")) : null);
+}
+function pfStatsFill(box, r) {
+  const stat = (v, l) => h("div", null, h("b", { class: "num" }, v), h("span", null, l));
+  if (r === undefined || r === null) { box.classList.add("sk"); box.replaceChildren(stat("0", "días apuntados"), stat("0", "cerrados"), stat("0", "entrenos"), stat("0 kg", "desde el 1 ene")); return; }
+  if (!r.since) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden", "sk");
+  box.replaceChildren(stat(fmt(r.days_logged), "días apuntados"), stat(fmt(r.days_closed), "cerrados"), stat(fmt(r.workouts), "entrenos"),
+    r.weight_first != null && r.weight_last != null ? stat(signedKg(r.weight_last - r.weight_first) + " kg", "desde el " + dateLabel(r.since, { day: "numeric", month: "short" })) : null);
 }
 function drawAccount() {
   const nav = $("#nav-av"); if (nav) { nav.className = "nav-av" + (!S.meReady ? " skel" : S.me ? "" : " local"); nav.replaceChildren(!S.meReady ? "" : S.me ? (S.me.nombre || S.me.usuario)[0].toUpperCase() : icon("lock")); }
