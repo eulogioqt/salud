@@ -3241,7 +3241,7 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
     return card("♀", "#d0577e", "Ciclo", hd.big, "", hd.right ? `${hd.right[0]} ${hd.right[1]}` : hd.sub, strip, () => cycleSheet()); };
   mk.alc = (a) => a && (a.dias_con || a.alguna_vez) ? card("🍷", "#9b4d6a", "Alcohol y descanso", fmt(a.por_semana_g), "g/semana",
     a.con && a.sin && a.con.recuperacion != null && a.sin.recuperacion != null ? `Recuperación ${fmt(a.con.recuperacion)} con alcohol, ${fmt(a.sin.recuperacion)} sin` : a.dias_con ? `${a.dias_con} día${a.dias_con > 1 ? "s" : ""} con alcohol ${per}` : `Nada de alcohol ${per}`,
-    sparkBars(a.dias.slice(-16).map((x) => x.g), "#9b4d6a"), () => alcoholSheet(a, R)) : null;
+    sparkBars(a.dias.slice(-16).map((x) => x.g), "#9b4d6a"), () => alcoholSheet(a)) : null;
   const urls = { sleep: "/api/sleep?dias=", fc: "/api/fc?dias=", rec: "/api/recuperacion?dias=", ciclo: "/api/ciclo?x=", alc: "/api/alcohol?dias=" };
   // Mientras se recarga (llegan datos nuevos del móvil cada pocos minutos) se queda la tarjeta de antes: nada aparece y desaparece.
   // Ciclo y Alcohol solo llevan «cargando» si ya salieron alguna vez (si no los usas, no hay hueco que salte).
@@ -3380,6 +3380,7 @@ function recMore(r) {
   const part = (l, v, ref, unit, s_) => h("div", { class: "rec-p" }, h("div", { class: "grow" }, h("b", null, l), h("span", { class: "faint sm" }, s_)),
     h("div", { class: "rec-v" }, h("b", { class: "num" }, v == null ? "—" : `${v} ${unit}`), ref != null ? h("span", { class: "faint sm num" }, `media ${ref}`) : null));
   pgSheet("Recuperación", [
+    pgDays("la recuperación de cada mañana y de dónde sale", () => recDaySheet(u ? u.fecha : r.dias[r.dias.length - 1].fecha)),
     u ? h("div", { class: "rec-hero" }, h("b", { class: "num" }, u.puntos), h("div", null, h("span", { class: "slb " + recLevel(u.puntos)[0] }, recLevel(u.puntos)[1]),
       h("div", { class: "faint sm" }, dateLabel(u.fecha, { weekday: "long", day: "numeric", month: "long" })))) : h("div", { class: "note" }, `Faltan ${r.faltan || 1} noches con el reloj para tener tu media.`),
     u ? h("div", { class: "rec-ps" },
@@ -5006,19 +5007,25 @@ function alcoholLine(st) {
   return h("div", { class: "alc-l" }, h("span", { class: "alc-ic" }, "🍷"), h("div", { class: "grow" }, h("b", null, `Alcohol · ${fmt(a.g)} g`),
     h("span", { class: "faint" }, a.items.map((x) => `${x.name}${x.cantidad ? " (" + x.cantidad + ")" : ""} ${fmt(x.g)} g`).join(" · ") + ` · ≈ ${fmt(a.kcal)} kcal`)));
 }
-function alcoholSheet(a, R) {
+const alcReopen = async (v) => { const R2 = SR || evoR(); return alcoholSheet(await api("GET", `/api/alcohol?dias=${R2.days}&hasta=${R2.to}`)); };
+function alcoholSheet(a) {
   const mx = Math.max(...a.dias.map((x) => x.g), 20);
-  const bars = h("div", { class: "pbar-c alc-bars" }, a.dias.map((x) => h("i", { class: x.g ? "" : "z", style: { height: Math.max(x.g ? 6 : 2, 100 * x.g / mx) + "%" },
-    "data-tip": `${dWk(x.fecha)}\nAlcohol | ${x.g ? fmt(x.g) + " g" : "nada"}` })));
+  const bars = h("div", { class: "pbar-c alc-bars" }, a.dias.map((x) => h("i", { class: (x.g ? "" : "z") + (x.fiesta ? " party" : ""), style: { height: Math.max(x.g ? 6 : 2, 100 * x.g / mx) + "%" },
+    "data-tip": `${dWk(x.fecha)}${x.fiesta ? " · 🎉" : ""}\nAlcohol | ${x.g ? fmt(x.g) + " g" : x.fiesta ? "sin apuntar" : "nada"}`, onclick: () => alcoholDaySheet(x.fecha) })));
   const cmp = (l, k, f) => { const s0 = a.sin && a.sin[k], c0 = a.con && a.con[k];
     return h("div", { class: "alc-r" }, h("span", null, l), h("b", { class: "num" }, s0 == null ? "—" : f(s0)), h("b", { class: "num" }, c0 == null ? "—" : f(c0))); };
   const mins = (m) => hmDur(m), lpm = (v) => fmt(v) + " lpm", ms = (v) => fmt(v) + " ms", pts = (v) => fmt(v);
-  sheet("Alcohol y descanso", [
+  const lastD = [...a.dias].reverse().find((x) => x.g) || a.dias[a.dias.length - 1];
+  const nf = (a.fiestas_sin_apuntar || []).length;
+  return pgSheet("Alcohol y descanso", [
+    pgDays("lo que bebiste cada día y cómo dormiste esa noche", () => alcoholDaySheet(lastD.fecha)),
     h("div", { class: "kpis k3" }, h("div", { class: "kpi" }, h("div", { class: "l" }, "Por semana"), h("div", { class: "v num" }, fmt(a.por_semana_g) + " g"), h("div", { class: "s" }, "de media")),
       h("div", { class: "kpi" }, h("div", { class: "l" }, "Días con alcohol"), h("div", { class: "v num" }, String(a.dias_con)), h("div", { class: "s" }, `de ${a.dias.length}`)),
       h("div", { class: "kpi" }, h("div", { class: "l" }, "Kcal del alcohol"), h("div", { class: "v num" }, fmt(a.kcal)), h("div", { class: "s" }, "7 kcal por gramo"))),
     h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Cada día"), bars,
-      h("div", { class: "slst-x faint" }, h("span", null, dShort(a.dias[0].fecha)), h("span", null, dShort(a.dias[a.dias.length - 1].fecha)))),
+      h("div", { class: "slst-x faint" }, h("span", null, dShort(a.dias[0].fecha)), h("span", null, dShort(a.dias[a.dias.length - 1].fecha))),
+      a.dias.some((x) => x.fiesta) ? h("div", { class: "p-leg slst-l" }, h("span", null, h("i", { class: "alc-pk" }), "Día de fiesta 🎉")) : null),
+    nf ? h("div", { class: "note" }, `${nf} día${nf > 1 ? "s" : ""} de fiesta sin nada de alcohol apuntado: no cuentan como días con alcohol.`) : null,
     a.con && a.sin ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, "Esa noche"),
       h("div", { class: "alc-r alc-h" }, h("span"), h("span", null, `Sin alcohol (${a.sin.noches})`), h("span", null, `Con alcohol (${a.con.noches})`)),
       cmp("Sueño", "dormido_min", mins), cmp("Te duermes", "acostarse", (v) => v), cmp("Pulso dormido", "fc", lpm), cmp("HRV", "hrv", ms), cmp("Recuperación", "recuperacion", pts),
@@ -5026,6 +5033,50 @@ function alcoholSheet(a, R) {
       h("div", { class: "alc-r alc-h" }, h("span"), h("span", null, "Noches"), h("span", null, "Sueño · recuperación")),
       a.por_cantidad.map((x) => h("div", { class: "alc-r" }, h("span", null, x.rango), h("b", { class: "num" }, String(x.noches)), h("b", { class: "num" }, x.noches ? `${hmDur(x.dormido_min)} · ${x.recuperacion != null ? fmt(x.recuperacion) : "—"}` : "—"))))
       : h("div", { class: "note" }, "Con noches del reloj con y sin alcohol, aquí sale cómo duermes y te recuperas después de beber."),
-    h("div", { class: "note" }, "Gramos de alcohol puro: una caña (200 ml al 5 %) son unos 8 g, una copa de vino unos 12 g y un cubata unos 16–22 g. La noche de cada día es la que acaba a la mañana siguiente."),
-  ], null, { sub: R ? R.label : "" });
+    h("div", { class: "note" }, "Un día cuenta con alcohol si tiene algo apuntado con alcohol (una bebida con su % vol o lo que estimó el agente). Lo de pasada la medianoche va al día de la fiesta. La noche de cada día es la que acaba a la mañana siguiente. Una caña (200 ml al 5 %) son unos 8 g, una copa de vino unos 12 g y un cubata unos 16–22 g."),
+  ], alcReopen);
+}
+// Un día: lo que bebiste y cómo fue esa noche (la que acaba a la mañana siguiente)
+let ALCD_SH = null;
+async function alcoholDaySheet(d) {
+  const open = ALCD_SH && ALCD_SH.el.isConnected;
+  if (!open) ALCD_SH = sheet("Alcohol", [navBar(d, () => {}), h("div", { class: "sk-load" }, h("i", { class: "spin" }), "Cargando…")], null, { key: "alcday" });
+  const b0 = ALCD_SH.el.querySelector(".sheet-b"); if (open && b0) b0.classList.add("pg-loading");
+  let st, sl, rc;
+  try { [st, sl, rc] = await Promise.all([api("GET", "/api/state?date=" + d), api("GET", "/api/sleep/" + addDays(d, 1)).catch(() => null), api("GET", `/api/recuperacion?dias=1&hasta=${addDays(d, 1)}`).catch(() => null)]); }
+  catch (e) { if (b0) b0.classList.remove("pg-loading"); return toast(e.message, { error: true }); }
+  if (b0) b0.classList.remove("pg-loading");
+  if (!ALCD_SH.el.isConnected) return;
+  const a = st.alcohol, n = sl && sl.noche, rp = rc && rc.dias && rc.dias[0] && rc.dias[0].puntos;
+  const row = (l, v) => h("div", { class: "cy-kv" }, h("span", null, l), h("b", { class: "num" }, v));
+  ALCD_SH.set("Alcohol", [navBar(d, (d2) => d2 <= todayISO() && alcoholDaySheet(d2)),
+    h("div", { class: "cy-top" }, h("div", { class: "grow" }, h("b", { class: "cy-big" }, a ? fmt(a.g) + " g" : "Nada"), h("span", { class: "faint" }, a ? `de alcohol · ≈ ${fmt(a.kcal)} kcal` : st.day.party ? "Día de fiesta sin alcohol apuntado" : "sin alcohol apuntado")),
+      st.day.party ? h("span", { class: "cy-r" }, h("b", null, "🎉"), h("small", { class: "faint" }, "fiesta")) : null),
+    a ? h("div", { class: "cy-kvs" }, a.items.map((x) => row(x.name + (x.cantidad ? " · " + x.cantidad : ""), fmt(x.g) + " g"))) : null,
+    h("div", { class: "sec-t" }, "Esa noche"),
+    n ? h("div", { class: "cy-kvs" }, row("Sueño", hmDur(n.dormido_min) + ` · ${n.puntos} puntos`), row("Te dormiste", n.inicio), row("Pulso dormido", n.fc ? fmt(n.fc.media) + " lpm" : "—"),
+      row("HRV", n.hrv ? fmt(n.hrv.media) + " ms" + (n.hrv_base ? ` (tu media ${fmt(n.hrv_base)})` : "") : "—"), row("Recuperación", rp != null ? String(rp) : "—"))
+      : h("div", { class: "note" }, "Sin datos del reloj de esa noche.")], null, {});
+}
+// Recuperación de una mañana: la puntuación y de dónde sale (HRV y pulso dormido frente a tu media, y el sueño)
+let RECD_SH = null;
+async function recDaySheet(d) {
+  const open = RECD_SH && RECD_SH.el.isConnected;
+  if (!open) RECD_SH = sheet("Recuperación", [navBar(d, () => {}), h("div", { class: "sk-load" }, h("i", { class: "spin" }), "Cargando…")], null, { key: "recday" });
+  const b0 = RECD_SH.el.querySelector(".sheet-b"); if (open && b0) b0.classList.add("pg-loading");
+  let rc;
+  try { rc = await api("GET", `/api/recuperacion?dias=1&hasta=${d}`); } catch (e) { if (b0) b0.classList.remove("pg-loading"); return toast(e.message, { error: true }); }
+  if (b0) b0.classList.remove("pg-loading");
+  if (!RECD_SH.el.isConnected) return;
+  const x = rc.dias && rc.dias[0], row = (l, v, s_) => h("div", { class: "cy-kv" }, h("span", null, l), h("b", { class: "num" }, v), s_ ? h("small", { class: "faint" }, " · " + s_) : null);
+  const lv = x && x.puntos != null ? recLevel(x.puntos) : null;
+  RECD_SH.set("Recuperación", [navBar(d, (d2) => d2 <= todayISO() && recDaySheet(d2)),
+    !x ? h("div", { class: "note" }, "Sin datos del reloj de esa noche.")
+      : x.puntos == null ? h("div", { class: "note" }, `Hacen falta al menos 5 noches antes para tener tu media (llevas ${x.noches_base || 0}).`)
+        : [h("div", { class: "rec-hero" }, h("b", { class: "num" }, x.puntos), h("div", null, h("span", { class: "slb " + lv[0] }, lv[1]), h("div", { class: "faint sm" }, dateLabel(d, { weekday: "long", day: "numeric", month: "long" })))),
+          h("div", { class: "cy-kvs" },
+            row("HRV", x.hrv != null ? x.hrv + " ms" : "—", x.hrv_base ? `tu media ${x.hrv_base} · ${x.partes.hrv != null ? x.partes.hrv + " puntos" : ""}` : null),
+            row("Pulso dormido", x.fc + " lpm", `tu media ${x.fc_base} · ${x.partes.fc} puntos`),
+            row("Sueño", String(x.sueno), "puntuación de la noche")),
+          h("div", { class: "note" }, "40 % la HRV frente a tu media de 30 noches, 30 % el pulso dormido frente al suyo y 30 % la puntuación del sueño (sin HRV, mitad y mitad).")]].flat().filter(Boolean), null, {});
 }
