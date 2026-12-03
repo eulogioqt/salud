@@ -900,8 +900,8 @@ function blockBars(hrs, today, en) {
   }));
 }
 // Pasos: datos comunes de las fichas (rachas, semanas, récords) a partir de /api/pasos/stats
-async function stepsData(st) {
-  const d = await api("GET", "/api/pasos/stats?date=" + st.date);
+async function stepsData(st, periodo) {
+  const d = await api("GET", "/api/pasos/stats?date=" + st.date + (periodo ? "&periodo=" + periodo : ""));
   const goal = d.goal || 8000, byDate = Object.fromEntries(d.days.map((x) => [x.date, x.steps]));
   let cur = 0, k = byDate[st.date] >= goal ? st.date : addDays(st.date, -1);
   while (byDate[k] >= goal) { cur++; k = addDays(k, -1); }
@@ -996,13 +996,35 @@ function stepsRecords(st, d) {
   const dow = [...Array(7)].map(() => []); for (const x of d.days.filter((x) => x.date > addDays(st.date, -56) && x.date < st.date)) dow[(new Date(x.date + "T12:00").getDay() + 6) % 7].push(x.steps);
   const dowAvg = dow.map((a) => (a.length ? a.reduce((p, q) => p + q, 0) / a.length : null));
   const LD = ["L", "M", "X", "J", "V", "S", "D"];
-  const wmx = Math.max(goal * 1.1, ...wkDays.map((x) => byDate[x] || 0));
-  const wchart = [h("div", { class: "swk" }, h("span", { class: "sw-goal", style: { bottom: (100 * goal) / wmx + "%" } }),
-    wkDays.map((x) => { const v = byDate[x], fut = x > st.today; return tip(h("div", { class: "sw" + (x === st.date ? " cur" : "") + (v >= goal ? " ok" : "") + (!fut && !v ? " zero" : "") },
-      h("i", { style: { height: (v ? Math.max(3, (100 * v) / wmx) : 0) + "%" } })),
-      `${dateLabel(x, { weekday: "long", day: "numeric", month: "short" })}\n${fut ? "—" : v != null ? fmt(v) + " pasos" : "sin datos"}`); })),
-    h("div", { class: "swk-x" }, LD.map((l, i) => h("em", { class: wkDays[i] === st.date ? "cur" : "" }, l)))];
-  const wdiff = thisWk - lastWkSame;
+  // El periodo elegido en Evolución (semana, mes, trimestre o año natural) y cómo va frente al anterior en el mismo punto
+  const cmp = d.comparativa || { periodo: "semana", desde: wk0, actual: thisWk, anterior: lastWkSame || null };
+  const K = cmp.periodo, MES = ["E", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+  const dayTip = (x, v, fut) => `${dateLabel(x, { weekday: "long", day: "numeric", month: "short" })}\n${fut ? "—" : v != null ? fmt(v) + " pasos" : "sin datos"}`;
+  let units, gl = null;
+  if (K === "semana" || K === "mes") {
+    const n = K === "semana" ? 7 : new Date(+cmp.desde.slice(0, 4), +cmp.desde.slice(5, 7), 0).getDate();
+    units = [...Array(n)].map((_, i) => { const x = addDays(cmp.desde, i), v = byDate[x], fut = x > st.today;
+      return { v: v || 0, ok: v >= goal, fut, cur: x === st.date, zero: !fut && !v, lab: K === "semana" ? LD[i] : [1, 10, 20, n].includes(i + 1) ? String(i + 1) : "", tip: dayTip(x, v, fut) }; });
+    gl = goal;
+  } else if (K === "trimestre") {
+    const m0 = cmp.desde, y0 = +m0.slice(0, 4), me = +m0.slice(5, 7) + 2, end = `${y0}-${String(me).padStart(2, "0")}-${String(new Date(y0, me, 0).getDate()).padStart(2, "0")}`;
+    units = []; let pm = null; for (let w = mondayOf(m0); w <= end; w = addDays(w, 7)) { const mi = +addDays(w, 3).slice(5, 7) - 1; let v = 0, nd = 0; for (let i = 0; i < 7; i++) { const x = addDays(w, i); if (x < m0 || x > end || x > st.today) continue; v += byDate[x] || 0; nd++; }
+      units.push({ v, ok: nd && v >= goal * nd, fut: w > st.today, cur: w === mondayOf(st.date), zero: !v && w <= st.today, lab: mi !== pm ? (pm = mi, MES[mi]) : "",
+        tip: `Semana del ${dateLabel(w, { day: "numeric", month: "short" })}\n${w > st.today ? "—" : fmt(v) + " pasos" + (nd ? ` · ${fmt(v / nd)} al día` : "")}` }); }
+    gl = goal * 7;
+  } else {
+    const y = cmp.desde.slice(0, 4);
+    units = MES.map((l, i) => { const m = `${y}-${String(i + 1).padStart(2, "0")}`; let v = 0, nd = 0; for (const [x, n_] of Object.entries(byDate)) if (x.startsWith(m) && x <= st.today) { v += n_ || 0; nd++; }
+      const fut = m > st.today.slice(0, 7); return { v, ok: false, fut, cur: m === st.date.slice(0, 7), zero: !v && !fut, lab: l,
+        tip: `${new Date(+y, i, 1).toLocaleDateString("es-ES", { month: "long" })}\n${fut ? "—" : fmt(v) + " pasos" + (nd ? ` · ${fmt(v / nd)} al día` : "")}` }; });
+  }
+  const wmx = Math.max(gl ? gl * 1.1 : 1, ...units.map((u) => u.v));
+  const wchart = [h("div", { class: "swk" + (units.length > 8 ? " many" : "") }, gl ? h("span", { class: "sw-goal", style: { bottom: (100 * gl) / wmx + "%" } }) : null,
+    units.map((u) => tip(h("div", { class: "sw" + (u.cur ? " cur" : "") + (u.ok ? " ok" : "") + (u.zero ? " zero" : "") }, h("i", { style: { height: (u.v ? Math.max(3, (100 * u.v) / wmx) : 0) + "%" } })), u.tip))),
+    h("div", { class: "swk-x" + (units.length > 8 ? " many" : "") }, units.map((u) => h("em", { class: u.cur ? "cur" : "" }, u.lab)))];
+  const wdiff = cmp.anterior != null ? cmp.actual - cmp.anterior : null;
+  const PREV = { semana: "la semana pasada", mes: "el mes pasado", trimestre: "el trimestre pasado", año: "el año pasado" }[K], FR = K === "semana" ? "frente a la semana pasada" : `frente al ${PREV.slice(3)}`;
+  const hastaTxt = cmp.hasta_hora != null ? `hasta hoy a las ${String(cmp.hasta_hora + 1).padStart(2, "0")}:00` : `hasta el ${dateLabel(st.date, { weekday: "long", day: "numeric" })}`;
   const dmx = Math.max(goal * 1.1, 1, ...last30.map((x) => x.steps));
   const dchart = last30.length > 1 ? h("div", { class: "sdays" }, h("span", { class: "sd-avg", style: { bottom: (100 * goal) / dmx + "%" } }),
     last30.map((x) => tip(h("i", { class: (x.date === st.date ? "cur" : "") + (x.steps >= goal ? " ok" : ""), style: { height: Math.max(3, (100 * x.steps) / dmx) + "%" } }),
@@ -1011,9 +1033,11 @@ function stepsRecords(st, d) {
   const rec = (ic, l, v, sub_) => h("div", { class: "srow" }, h("span", { class: "srec-i" }, icon(ic)), h("div", { class: "srow-t" }, h("span", null, l), sub_ ? h("small", null, sub_) : null), h("b", { class: "num" }, v));
   return [
     h("div", { class: "sgrid" },
-      h("div", { class: "card panel flat" }, h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, "Esta semana"), h("span", { class: "grow" }), h("span", { class: "faint sm" }, `--- objetivo ${fmt(goal)}`)),
-        h("div", { class: "sw-tot" }, h("b", { class: "num" }, fmt(thisWk)), " pasos", kmOf(thisWk) != null ? h("span", { class: "faint" }, ` · ${fmt(kmOf(thisWk), 1)} km`) : null,
-          lastWkSame ? h("span", { class: "sw-d " + (wdiff >= 0 ? "up" : "down") }, `${wdiff >= 0 ? "+" : "−"}${fmt(Math.abs(wdiff))} frente a la semana pasada`) : null), wchart),
+      h("div", { class: "card panel flat" }, h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, { semana: "Esta semana", mes: "Este mes", trimestre: "Este trimestre", año: "Este año" }[K]), h("span", { class: "grow" }),
+          gl ? h("span", { class: "faint sm" }, `--- objetivo ${fmt(gl)}${K === "trimestre" ? " a la semana" : ""}`) : null),
+        h("div", { class: "sw-tot" }, h("b", { class: "num" }, fmt(cmp.actual)), " pasos", kmOf(cmp.actual) != null ? h("span", { class: "faint" }, ` · ${fmt(kmOf(cmp.actual), 1)} km`) : null,
+          wdiff != null ? tip(h("span", { class: "sw-d " + (wdiff >= 0 ? "up" : "down") }, `${wdiff >= 0 ? "+" : "−"}${fmt(Math.abs(wdiff))} ${FR} a estas alturas`),
+            `${FR[0].toUpperCase() + FR.slice(1)}, en el mismo punto\nEste | ${fmt(cmp.actual)} (${hastaTxt})\nAnterior | ${fmt(cmp.anterior)}`) : null), wchart),
       h("div", { class: "card panel flat" }, h("h3", null, "Rachas y récords"), h("div", { class: "srows" },
         rec("flame", "Racha actual", d.streak ? `${d.streak} ${d.streak === 1 ? "día" : "días"}` : "0 días", `días seguidos con ${fmt(goal)} o más`),
         rec("medal", "Mejor racha", d.bestStreak ? `${d.bestStreak} ${d.bestStreak === 1 ? "día" : "días"}` : "—"),
@@ -3812,7 +3836,7 @@ async function stepsMore(hist, goal) {
   ], (P2) => stepsMore(P2.history, P2.steps_goal));
   // La semana en curso y las rachas y récords de siempre (con los datos de hoy)
   try {
-    const st = await api("GET", "/api/state?date=" + todayISO()), d = await stepsData(st);
+    const st = await api("GET", "/api/state?date=" + todayISO()), d = await stepsData(st, S.progDays);
     recBox.replaceChildren(...stepsRecords(st, d));
   } catch (e) { recBox.remove(); }
 }

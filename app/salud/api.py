@@ -216,7 +216,7 @@ def _accept_all(c, q, b, s):
 
 @route("GET", r"/api/pasos/stats")
 def _steps_stats(c, q, b, s):
-    return core.steps_stats(c, q.get("date"))
+    return core.steps_stats(c, q.get("date"), q.get("periodo"))
 
 
 @route("POST", r"/api/pasos/tramos")

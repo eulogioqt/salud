@@ -3410,3 +3410,5 @@ svg rect.tz { fill: transparent; } svg rect.tz:hover { fill: color-mix(in srgb, 
 /* Todas las gráficas: deslizando el dedo de lado el tooltip sigue (sin que el navegador lo corte para hacer scroll) */
 .slst, .slst *, .fcd, .fcd *, .rgx-c, .rgx-c *, .pbar-c, .pbar-c *, .wk2-line, .wk2-line *, .gst-bar, .gst-bar *, .slbars, .slbars *, .hbars, .hbars *, .bd-stack, .bd-stack *, .rhr-bar, .rhr-bar *,
 svg.fcd-svg, svg.hrch, svg.hyp, svg rect.tz { touch-action: pan-y; }
+/* Pasos del periodo: con muchas barras (mes, trimestre, año), más juntas */
+.swk.many, .swk-x.many { gap: 2px; } .swk.many .sw i { border-radius: 2px 2px 1px 1px; }

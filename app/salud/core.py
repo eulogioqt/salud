@@ -2423,7 +2423,47 @@ def _ingest_total(conn, payload, tot, source):
     return {"ok": True, "dias": [{"fecha": d, "pasos": n, "guardado": True}]}
 
 
-def steps_stats(conn, d=None):
+def steps_compare(conn, d, periodo=7, hour=None):
+    """El periodo en curso (semana desde el lunes, mes, trimestre o año natural) hasta d frente al anterior en el mismo
+    punto: los mismos días transcurridos y, si d es hoy, el día de hoy y el del periodo anterior solo hasta la misma hora."""
+    from datetime import date as _dd, timedelta as _td
+    dd = _dd.fromisoformat(_date(d))
+    def add_months(x, n):
+        m = x.month - 1 + n; y = x.year + m // 12; m = m % 12 + 1
+        import calendar
+        return x.replace(year=y, month=m, day=min(x.day, calendar.monthrange(y, m)[1]))
+    if periodo <= 7:
+        kind, a = "semana", dd - _td(days=dd.weekday()); prev_a = a - _td(days=7)
+    elif periodo <= 31:
+        kind, a = "mes", dd.replace(day=1); prev_a = add_months(a, -1)
+    elif periodo <= 92:
+        kind, a = "trimestre", dd.replace(month=(dd.month - 1) // 3 * 3 + 1, day=1); prev_a = add_months(a, -3)
+    else:
+        kind, a = "año", dd.replace(month=1, day=1); prev_a = a.replace(year=a.year - 1)
+    n = (dd - a).days  # días completos antes de d dentro del periodo
+    def day_steps(x):
+        r = conn.execute("SELECT steps FROM days WHERE date=?", (x.isoformat(),)).fetchone()
+        return (r[0] or 0) if r else 0
+    def partial(x):
+        if hour is None:
+            return day_steps(x)
+        hs = steps_hours(conn, x.isoformat())
+        if hs:
+            return sum(hs[: hour + 1])
+        return round(day_steps(x) * (hour + 1) / 24)
+    cur = sum(day_steps(a + _td(days=i)) for i in range(n)) + partial(dd)
+    pend = prev_a + _td(days=n)
+    # el periodo anterior puede ser más corto (febrero): no se pasa de su final
+    prev_end = a - _td(days=1)
+    if pend > prev_end:
+        prev = sum(day_steps(prev_a + _td(days=i)) for i in range((prev_end - prev_a).days + 1))
+    else:
+        prev = sum(day_steps(prev_a + _td(days=i)) for i in range(n)) + partial(pend)
+    hay = conn.execute("SELECT 1 FROM days WHERE date BETWEEN ? AND ? AND steps IS NOT NULL LIMIT 1", (prev_a.isoformat(), min(pend, prev_end).isoformat())).fetchone()
+    return {"periodo": kind, "desde": a.isoformat(), "anterior_desde": prev_a.isoformat(), "hasta_hora": hour, "actual": cur, "anterior": prev if hay else None}
+
+
+def steps_stats(conn, d=None, periodo=None):
     """Para la ficha de pasos: por horas del día, la media por horas de los 7 días anteriores con datos,
     los totales de los últimos 30 días y cuándo llegó el último envío del móvil."""
     d = _date(d)
@@ -2446,7 +2486,10 @@ def steps_stats(conn, d=None):
         goal = int(float(settings(conn).get("objetivo_pasos") or 8000))
     except ValueError:
         goal = 8000
+    from .db import now_local
+    hour = now_local().hour if d == today() else None
     return {"date": d, "hours": steps_hours(conn, d), "avg_hours": avg, "avg_days": len(prev), "days": days, "last_received": last,
+            "comparativa": steps_compare(conn, d, int(periodo or 7), hour),
             "goal": goal, "best_hour": {"date": bh["h"][:10], "hour": int(bh["h"][11:13]), "steps": bh["n"]} if bh and bh["n"] else None}
 
 
