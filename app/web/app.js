@@ -248,7 +248,20 @@ function render() {
 
 // ------------------------------------------------------------------- toast
 let toastT;
+// Mientras se comprueba en silencio si un formulario ha cambiado, sus avisos («Pon la cantidad») no salen
+let QUIET = 0;
+const quiet = (fn) => { QUIET++; try { return fn(); } catch (e) { return null; } finally { QUIET--; } };
+// «Aceptar» mientras no cambies nada (cierra sin guardar); al cambiar algo, el botón pasa a «Guardar»
+function acceptBtn(btn, root, getVal, saveLabel) {
+  const snap = quiet(() => JSON.stringify(getVal()));
+  const changed = () => quiet(() => JSON.stringify(getVal())) !== snap;
+  const upd = () => { btn.textContent = changed() ? saveLabel() : "Aceptar"; };
+  for (const ev of ["input", "change", "click"]) root.addEventListener(ev, () => setTimeout(upd, 0));
+  upd();
+  return { changed, upd };
+}
 function toast(msg, opts = {}) {
+  if (QUIET) return;
   const el = $("#toast");
   el.replaceChildren(...[h("span", null, msg), opts.undo ? h("button", { onclick: () => { el.classList.remove("on"); opts.undo(); } }, "Deshacer") : null].filter(Boolean));
   el.className = "toast on" + (opts.error ? " err" : "");
@@ -373,10 +386,12 @@ function sheet(title, body, footer, opts = {}) {
     } else sh.style.transform = "";
   };
   sh.addEventListener("touchend", endDrag); sh.addEventListener("touchcancel", endDrag);
-  if (opts.guard) { const mark = (e) => { if (e.isTrusted) dirty = true; }; bodyEl.addEventListener("input", mark); bodyEl.addEventListener("change", mark); }
+  const dirtyCbs = [];
+  const setDirty = () => { if (dirty) return; dirty = true; dirtyCbs.forEach((f) => f()); };
+  if (opts.guard) { const mark = (e) => { if (e.isTrusted) setDirty(); }; bodyEl.addEventListener("input", mark); bodyEl.addEventListener("change", mark); }
   $("#sheet-root").append(bd);
   const ctl = {
-    close, el: sh, markDirty: () => { dirty = true; },
+    close, el: sh, markDirty: () => setDirty(), isDirty: () => dirty, onDirty: (f) => dirtyCbs.push(f),
     set(t, b, f, o = {}) {
       const clean = (x) => [].concat(x || []).flat(Infinity).filter((k) => k != null && k !== false);
       titleEl.textContent = t; subEl.textContent = o.sub || ""; subEl.classList.toggle("hidden", !o.sub);
@@ -471,7 +486,7 @@ const estOf = (es) => [].concat(es).some((e) => isEstQ(e.quality));  // algo apu
 const estTag = (es) => (estOf(es) ? bEst() : null);
 const forkMono = (big) => h("span", { class: "mono est-m" + (big ? " lg" : ""), html: FORK_SVG });
 // Foto del producto con el sello de la etiqueta (o los cubiertos si es una comida fuera)
-const entryPhoto = (e, fo, big) => (e.kind === "estimacion" ? forkMono(big) : withSeal(mono(e.name, fo.category, fo.image, big), fo));
+const entryPhoto = (e, fo, big) => (e.kind === "estimacion" ? (e.image ? mono(e.name, null, e.image, big) : forkMono(big)) : withSeal(mono(e.name, fo.category, fo.image, big), fo));
 // Comida y hora como pastillas (la comida es un desplegable; la hora, el selector del sistema)
 function mealPill(val) {
   const sel = h("select", { "aria-label": "Comida" }, MEALS.map(([k, l]) => h("option", { value: k, selected: k === (val || defaultMeal()) }, l)));
@@ -1525,7 +1540,7 @@ function mealBlock(st, meal, closed) {
     const qty = est && e.unit_label === "ración estimada" ? "" : cleanQty(e.unit_label);
     return h("div", { class: "n-row click" + (child ? " kid" : ""), onclick: (ev) => { ev.stopPropagation(); closed ? entryInfo(e) : entrySheet(e); } },
       entryPhoto(e, fo),
-      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, fo.id && e.name === fo.name ? dname(fo) : e.name), estOf(e) ? bEst() : offMini(fo), e.qty_est && !est ? eyeB() : null),
+      h("div", { class: "t" }, h("b", null, h("span", { class: "nm" }, fo.id && e.kind !== "estimacion" ? dname(fo) : e.name), estOf(e) ? bEst() : offMini(fo), e.qty_est && !est ? eyeB() : null),
         qty ? h("span", { class: "s" }, qty) : null),
       h("span", { class: "kc num" }, v(e, "kcal"), h("small", null, "kcal"))); };
   const list = h("div", { class: "n-list" });
@@ -1696,7 +1711,7 @@ function foodTile(f, onclick) {
   const ph = tilePhoto(f.name, cat, f.image);
   if (isLbl(f) && isOffF(f)) ph.append(offBadge());
   return h("button", { class: "tile", onclick, type: "button" }, ph,
-    h("div", { class: "tile-tx" }, h("div", { class: "tn" }, dname(f), isEstQ(f.status) && !isSupp(f) ? bEst() : offMini(f)), h("div", { class: "ts" }, f.kind === "receta" ? "Receta" : dname(f) !== f.name ? f.category || "" : f.brand || f.category || ""),
+    h("div", { class: "tile-tx" }, h("div", { class: "tn" }, dname(f), isEstQ(f.status) && !isSupp(f) ? bEst() : offMini(f)), h("div", { class: "ts" }, f.kind === "receta" ? "Receta" : f.brand_label || f.brand || f.category || ""),
       isSupp(f) ? suppLine(f) : macroBadges(n, lbl)));  // los suplementos no llevan kcal ni macros: cuándo se toman y la dosis
 }
 function tplTile(t, onclick) {
@@ -1872,7 +1887,7 @@ function templateForm(t, init) {
   const unitEl = t.cooked_g > 0 ? h("label", { class: "n-unit" }, h("select", { "aria-label": "Unidad", onchange: (e) => {
       const f = share(); byG = e.target.value === "g"; serv.value = fq(f == null ? (byG ? t.cooked_g : 1) : byG ? Math.round(f * t.cooked_g) : Math.round(f * 100) / 100); setServ(); } },
       h("option", { value: "r" }, "de la receta"), h("option", { value: "g" }, `g de ${fmt(t.cooked_g)} g`)), icon("chev"))
-    : h("div", { class: "n-unit static" }, h("span", null, "de la receta", h("small", null, " · 1 = toda")));
+    : h("div", { class: "n-unit static" }, h("span", null, "de la receta"));
   const meal = mealPill(init.meal), time = timePill(init.time);
   const items = rows.map((r) => {
     const f = food(r.it.food_id); const u = (f.units || []).find((x) => x.key === r.it.unit_key) || { label: r.it.unit_key, key: r.it.unit_key };
@@ -1918,7 +1933,7 @@ function whenRow(meal, time) {
 function amountForm(food, init) {
   const du0 = defUnit(food);
   // la base «100 g» no es una medida para elegir (para eso están los gramos)
-  const units = (food.units || []).filter((u, _, all) => !(/^p:/.test(u.key) && /^100 (g|ml)$/.test(u.label) && all.some((x) => x.key === "g" || x.key === "ml")))
+  const units = (food.units || []).filter((u, _, all) => !(/^p:/.test(u.key) && (/^\s*100\s*(g|ml)\s*$/i.test(u.label) || (u.amount === 100 && ["g", "ml"].includes(u.unit) && /^\s*100\s*(g|ml)\b/i.test(u.label))) && all.some((x) => x.key === "g" || x.key === "ml")))
     .sort((a, b) => ((du0 && b.key === du0.key) - (du0 && a.key === du0.key)) || (/^p:/.test(b.key) - /^p:/.test(a.key)));  // la de por defecto, luego las medidas, luego gramos
   let unit = init.unit_key, qty = init.quantity;
   // Por defecto: su medida («1 unidad») con 1; si no tiene, en gramos y vacío (lo escribes tú)
@@ -1936,7 +1951,9 @@ function amountForm(food, init) {
     qIn.value = String(n).replace(".", ","); draw();
   };
   // La medida en un desplegable (en el móvil, el selector del sistema): «Media tortilla · 300 g», «gramos»…
-  const uOpt = (u) => uLabel(u) + (u.amount && ["g", "ml"].includes(u.unit) && !["g", "ml"].includes(u.key) ? ` · ${fmt(u.amount)} ${u.unit}` : "");
+  // «1 lata · 330 ml»; si el nombre ya dice los gramos («100 g»), no se repiten
+  const uOpt = (u) => { const l = uLabel(u), w = u.amount && ["g", "ml"].includes(u.unit) && !["g", "ml"].includes(u.key) ? `${fmt(u.amount)} ${u.unit}` : "";
+    return w && !norm(l).replace(/\s/g, "").includes(norm(w).replace(/\s/g, "")) ? `${l} · ${w}` : l; };
   const uSel = h("select", { "aria-label": "Medida" }, units.map((u) => h("option", { value: u.key, selected: u.key === unit }, uOpt(u))));
   uSel.addEventListener("change", () => {
     const was = isMass(); unit = uSel.value;
@@ -1985,7 +2002,7 @@ function amountForm(food, init) {
   setTimeout(() => { if (matchMedia("(min-width: 641px)").matches || !qIn.value) { qIn.focus(); qIn.select(); } }, 60);
   return form;
 }
-const brandShortOf = (f) => (f.display && f.display !== f.name ? null : f.brand);
+const brandShortOf = (f) => f.brand_label || f.brand || null;
 
 // Comida fuera (un plato o una bebida estimados): qué es, cuánto, kcal y macros; el rango y los detalles, plegados
 function estimateFields(init) {
@@ -2027,8 +2044,9 @@ function estimateFields(init) {
   const open = init.kcal_min != null || init.kcal_max != null || !!init.note || init.alcohol_g != null;
   const rngBox = h("div", { class: "n-grid2" + (exact ? " hidden" : "") }, field("Mínimo (kcal del total)", mn), field("Máximo", mx));
   drawSrc();
-  const more = h("div", { class: "n-morebox" + (open ? "" : " hidden") }, rngBox, field("Detalles", nota),
-    h("div", { class: "gap-top" }, field("Alcohol (g del total)", alcG), h("div", { class: "faint sm alc-hint" }, "Solo en bebidas: una caña ≈ 8 g, una copa de vino ≈ 12 g, un cubata ≈ 16–22 g.")));
+  const more = h("div", { class: "n-morebox" + (open ? "" : " hidden") }, rngBox,
+    h("div", { class: "gap-top" }, field("Alcohol (g del total)", alcG), h("div", { class: "faint sm alc-hint" }, "Solo en bebidas: una caña ≈ 8 g, una copa de vino ≈ 12 g, un cubata ≈ 16–22 g. Si lo dejas vacío, se calcula de lo que pongas (cerveza, 4,5 %, 250 ml…).")),
+    h("div", { class: "gap-top" }, field("Detalles", nota)));
   const moreBtn = h("button", { type: "button", class: "n-more" + (open ? " hidden" : ""), onclick: () => { more.classList.remove("hidden"); moreBtn.classList.add("hidden"); (exact ? nota : mn).focus(); } }, icon("plus"), "Margen y detalles");
   f.el = h("div", { class: "n-est" },
     field("Qué es", name),
@@ -2060,8 +2078,11 @@ function entryView(e, footer) {
   const pos = range && e.kcal != null ? Math.max(0, Math.min(100, (100 * (e.kcal - e.kcal_min)) / (e.kcal_max - e.kcal_min))) : null;
   const row = (l, val) => val == null || val === "" ? null : h("div", { class: "n-kv" }, h("span", null, l), h("b", null, val));
   const badge = isEstQ(e.quality) ? bEst(true) : isLbl(fo) ? srcPill(fo) : null;
+  const ph = entryPhoto(e, fo, true);
+  if (est) { ph.classList.add("pick"); ph.title = e.image ? "Cambiar la foto" : "Poner una foto"; ph.onclick = () => entryPhotoSheet(e);
+    if (!e.image) ph.append(h("i", { class: "ph-add" }, icon("camera"))); }
   return [
-    nHead(entryPhoto(e, fo, true), fo.id && e.name === fo.name ? dname(fo) : e.name,
+    nHead(ph, fo.id && e.kind !== "estimacion" ? dname(fo) : e.name,
       [qty, (MEALS.find((m) => m[0] === e.meal) || [0, e.meal])[1] + (e.time ? ", " + e.time : "")].filter(Boolean).join(" · "), badge),
     kcalBig(e, range ? h("span", { class: "n-rng" }, `entre ${fmt(e.kcal_min)} y ${fmt(e.kcal_max)}`) : null),
     range ? h("div", { class: "n-range" }, h("u", { style: { left: `calc(${pos}% - 1.5px)` } })) : null,
@@ -2073,10 +2094,38 @@ function entryView(e, footer) {
 }
 // Desde un apunte, al producto en Comida (para verlo o editarlo): se abre encima y al cerrarlo vuelves al apunte
 function foodLink(e) {
-  const fo = e.food_id ? foodById(e.food_id) : null;
-  if (!fo || !fo.id || fo.deleted) return null;
-  return h("button", { class: "btn ghost sm food-lnk", title: "Abrir el producto en Comida", onclick: () => (fo.kind === "receta" ? recipeEditor(fo) : foodEditor(fo)) },
-    icon("out"), fo.kind === "receta" ? "Ver receta" : "Ver producto");
+  const fo0 = e.food_id ? foodById(e.food_id) : null;
+  if (!fo0 || !fo0.id || fo0.deleted) return null;
+  // El producto se busca al tocar (no el de cuando se abrió la ficha): si lo acabas de editar, sale ya cambiado
+  return h("button", { class: "btn ghost sm food-lnk", title: "Abrir el producto en Comida", onclick: () => { const fo = foodById(e.food_id) || fo0;
+    return fo.kind === "receta" ? recipeEditor(fo) : foodEditor(fo, { onSaved: () => reopenEntry(e) }); } },
+    icon("out"), fo0.kind === "receta" ? "Ver receta" : "Ver producto");
+}
+// Foto de algo apuntado a mano (el plato del bar, la bebida): galería o cámara; se ve en Hoy y en su ficha
+function entryPhotoSheet(e) {
+  const fin = h("input", { type: "file", accept: "image/*", class: "hidden" });
+  const save = async (url) => { const done = progress("Subiendo foto");
+    try { const r = await api("POST", `/api/entries/${e.id}/image`, { data_url: url }); e.image = r.image; await refresh(); reopenEntry(e); }
+    catch (er) { toast(er.message || "No se pudo guardar la foto", { error: true }); } finally { done(); } };
+  fin.addEventListener("change", async () => { const file = fin.files[0]; fin.remove(); if (!file) return;
+    try { await save(await resizeImage(file, 800)); } catch (er) { toast(er.message || "Imagen no válida", { error: true }); } });
+  document.body.append(fin);
+  photoSheet(e.name, null, e.image, () => fin.click(), () => cameraSheet(save),
+    e.image ? async () => { await act(() => api("POST", `/api/entries/${e.id}/image`, { data_url: null }), "Foto quitada"); e.image = null; reopenEntry(e); } : null);
+}
+// Vuelve a abrir la ficha de una entrada con sus datos al día (después de cambiar su foto o su producto)
+function reopenEntry(e) {
+  const ne = S.day && S.day.date === e.date ? Object.values(S.day.meals).flatMap((m) => m.entries).find((x) => x.id === e.id) : null;
+  const x = ne || e;
+  if (S.day && S.day.status === "cerrado" && x.kind !== "estimacion") entryInfo(x); else entrySheet(x);
+}
+// Lo apuntado a mano → producto de tu biblioteca (con sus valores, foto y alcohol); lo apuntado queda unido a él
+async function entryToFood(e, sh) {
+  const r = await act(() => api("POST", `/api/entries/${e.id}/producto`, {}), "Producto creado: ya lo puedes buscar y añadir");
+  if (!r) return;
+  if (sh) sh.close();
+  const fo = foodById(r.food.id);
+  if (fo) foodEditor(fo);
 }
 function entryInfo(e) {
   sheet("Comida", [...entryView(e), h("div", { class: "note" }, icon("lock"), " Día cerrado: para cambiar algo, reábrelo.")],
@@ -2094,11 +2143,14 @@ function entrySheet(e) {
     // Primero la ficha (como se lee); «Editar» la convierte en el formulario
     const edit = () => {
       const f = estimateFields({ ...e });
-      const btn = primaryBtn("Guardar", async () => { const d = f.value(); if (!d) return; await act(() => api("PUT", "/api/entries/" + e.id, d), "Guardado"); sh.close(); });
+      let ab = null;
+      const btn = primaryBtn("Guardar", async () => { if (ab && !ab.changed()) return view(); const d = f.value(); if (!d) return; await act(() => api("PUT", "/api/entries/" + e.id, d), "Guardado"); sh.close(); });
+      ab = acceptBtn(btn, f.el, () => f.value(), () => "Guardar");
       sh.set("Editar", f.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }), btn], { back: view });
     };
     const view = () => sh.set("A mano", entryView(e), [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }),
-      h("button", { class: "btn lg", onclick: edit }, icon("edit"), "Editar")], { back: null });
+      h("button", { class: "btn lg", onclick: edit }, icon("edit"), "Editar")], { back: null,
+      titleExtra: h("button", { class: "btn ghost sm food-lnk", title: "Guardarlo en tu biblioteca para añadirlo otras veces", onclick: () => entryToFood(e, sh) }, icon("plus"), "Convertir en producto") });
     sh = sheet("A mano", [], null, { key: "entry" });
     view();
     return;
@@ -2106,11 +2158,14 @@ function entrySheet(e) {
   const food = foodById(e.food_id);
   if (!food) { toast("Alimento no disponible", { error: true }); return; }
   const form = amountForm(food, { unit_key: e.unit_key, quantity: e.quantity, meal: e.meal, time: e.time, qty_est: e.qty_est, editing: true });
-  const save = async () => { const d = form.value(); if (!d) return; await act(() => api("PUT", "/api/entries/" + e.id, d), "Guardado"); sh.close(); };
+  let ab = null, lastN = null;
+  const save = async () => { if (ab && !ab.changed()) return sh.close(); const d = form.value(); if (!d) return; await act(() => api("PUT", "/api/entries/" + e.id, d), "Guardado"); sh.close(); };
   const btn = primaryBtn("Guardar", save);
-  form.onTotal = (n) => { btn.textContent = n && n.kcal != null ? `Guardar · ${v(n, "kcal")} kcal` : "Guardar"; };
+  const saveLbl = () => lastN && lastN.kcal != null ? `Guardar · ${v(lastN, "kcal")} kcal` : "Guardar";
+  form.onTotal = (n) => { lastN = n; if (ab) ab.upd(); else btn.textContent = saveLbl(); };
   form.onTotal(form.total());
   form.onEnter = save;
+  ab = acceptBtn(btn, form.el, () => form.value(), saveLbl);  // sin cambios: «Aceptar» (cierra)
   sh = sheet("Editar", form.el, [h("button", { class: "btn ghost danger", onclick: del }, "Eliminar"), h("span", { class: "grow" }), btn], { key: "entry", titleExtra: foodLink(e) });
   // Las notas de antes no se editan, pero se ven
   if (e.note) form.el.append(h("div", { class: "n-det after" }, e.note));
@@ -2207,7 +2262,8 @@ function summaryView(s, extra) {
 
 // Cómo fue el día sin contar los pasos (de pie, tareas…): cambia el «día a día» del gasto
 function neatPicker(date, onDone) {
-  // Día a día (lo que te mueves aparte de pasos y entrenos): con reloj, lo que dice el reloj; si no, se elige. Una sola fila con un desplegable.
+  // Día a día (lo que te mueves aparte de pasos y entrenos): con reloj, una sugerencia (que puedes cambiar); si no, se elige.
+  // Una sola fila con un desplegable; «¿De dónde sale?» explica la sugerencia con sus números.
   const st = S.day && S.day.date === date ? S.day : null;
   const levels = (st && st.neat_levels) || [];
   const cur = st ? st.day.neat_kcal : null, hint = st && st.neat_hint;
@@ -2215,11 +2271,36 @@ function neatPicker(date, onDone) {
   const isHint = hint && (cur == null || Math.abs(cur - hint.kcal) < 1);
   const sel = h("select", { "aria-label": "Día a día", onchange: async (e) => { if (e.target.value === "") return; await act(() => api("PUT", "/api/days/" + date, { neat_kcal: +e.target.value })); onDone && onDone(); } },
     hint || cur != null ? null : h("option", { value: "", selected: true }, "Elige…"),
-    hint ? h("option", { value: hint.kcal, selected: isHint }, `Reloj · ${fmt(hint.kcal)} kcal`) : null,
+    hint ? h("option", { value: hint.kcal, selected: isHint }, `Sugerido · ${fmt(hint.kcal)} kcal`) : null,
     levels.map((l) => { const k = l.kcal_adj ?? l.kcal; return h("option", { value: k, selected: !isHint && cur != null && (Math.abs(cur - k) < 1 || Math.abs(cur - l.kcal) < 1) }, `${short[l.key] || l.label} · ${fmt(k)} kcal`); }));
-  const info = hint ? `${fmt(hint.reloj_activas)} kcal activas del reloj − ${fmt(hint.pasos)} de pasos − ${fmt(hint.entrenos)} de entrenos` : "Lo que te mueves sin contar pasos ni entrenos (de pie, tareas…)";
-  return h("div", { class: "neat2" + (!hint && cur == null ? " req" : "") }, tip(h("span", { class: "neat2-l" }, "Día a día"), info),
-    h("label", { class: "n-pill sel neat2-s" }, sel, icon("chev")));
+  const conf = hint ? { alta: "fiable", media: "orientativa", baja: "poco fiable" }[hint.confianza] || "" : "";
+  return h("div", { class: "neat2 wrap" + (!hint && cur == null ? " req" : "") },
+    h("span", { class: "neat2-l" }, "Día a día"),
+    h("label", { class: "n-pill sel neat2-s" }, sel, icon("chev")),
+    hint ? h("button", { type: "button", class: "neat2-why", onclick: () => neatWhySheet(hint) }, h("span", null, `Sugerencia con el reloj: ${(short[hint.nivel] || hint.nombre).toLowerCase()}, ${conf}.`), h("b", null, "¿De dónde sale?"), icon("right"))
+      : h("small", { class: "neat2-why faint" }, "Lo que te mueves sin contar pasos ni entrenos (de pie, tareas…)"));
+}
+// De dónde sale la sugerencia del día a día: el reloj frente a tus días normales (no su número tal cual)
+function neatWhySheet(x) {
+  const r = (l, v, s_) => h("div", { class: "nw-r" }, h("span", null, l), h("b", { class: "num" }, v), s_ ? h("small", null, s_) : null);
+  const FU = { registros: "registros de la app del reloj", agregado: "total del día de Health Connect" };
+  const rel = x.metodo === "relativo";
+  sheet("Día a día sugerido", [
+    h("div", { class: "cy-top" }, h("div", { class: "grow" }, h("b", { class: "cy-big" }, `${fmt(x.kcal)} kcal`), h("span", { class: "faint" }, `${x.nombre} · confianza ${x.confianza}`))),
+    h("div", { class: "sec-t" }, "Cómo se calcula"),
+    h("div", { class: "nw-kvs" },
+      r("Tu día a día habitual", `${fmt(x.base)} kcal`, "lo que eliges en tus días cerrados"),
+      r("Reloj hoy, sin entrenos", `${fmt(x.reloj_activas)} kcal`, FU[x.fuente] || x.fuente),
+      rel ? r("Lo normal para tus pasos", `${fmt(x.esperado_reloj)} kcal`, `según ${x.dias} días tuyos sin entreno`) : null,
+      rel ? r("Se sale de lo normal", `${x.residuo_reloj > 0 ? "+" : ""}${fmt(x.residuo_reloj)} kcal del reloj`, x.raro ? "dato raro: casi no cuenta" : null) : null,
+      rel ? r("En nuestras kcal", `${x.ajuste > 0 ? "+" : ""}${fmt(x.ajuste)} kcal`, `cuenta un ${fmt(x.peso * 100)} %`) : r("Reloj menos tus pasos", `${fmt(x.resto_bruto)} kcal`, "a medias con lo habitual"),
+      r("Sugerido", `${fmt(x.kcal)} kcal`, x.nombre)),
+    h("div", { class: "note" }, rel
+      ? "Las kcal de un reloj fallan mucho en número (un 30 % o más, y cada marca a su manera), pero suben y bajan con lo que te mueves. Por eso no se usan tal cual: se mira cuánto se sale hoy tu reloj de lo que suele dar por tus pasos, y eso mueve tu día a día habitual arriba o abajo."
+      : `Aún no hay bastantes días sin entreno con el reloj para compararte contigo (hacen falta unos 8; hay ${x.dias}). Mientras, la sugerencia va a medias entre lo habitual y lo que queda del reloj al quitar tus pasos.`),
+    Object.keys(x.fuentes || {}).length > 1 ? h("div", { class: "note" }, "Fuentes de hoy: " + Object.entries(x.fuentes).map(([k, v_]) => `${FU[k] || k} ${fmt(v_)} kcal`).join(" · ") + `. Se usa la que mejor sigue a tus pasos.`) : null,
+    h("div", { class: "note" }, "El nivel de verdad lo ajusta la calibración con tu peso. Si sabes que fue distinto (enfermo, mudanza, boda…), elige otro en el desplegable: manda lo que elijas."),
+  ].filter(Boolean), null, { center: true, key: "neatwhy" });
 }
 async function closeSheet(date) {
   const sh = sheet("Cerrar día", h("div", { class: "muted" }, "Comprobando…"));
@@ -2353,8 +2434,10 @@ const SUPP_OPTS = [["diario", "Cada día"], ["dias", "Algunos días de la semana
   ["entreno", "Los días de entreno"], ["manual", "Cuando yo lo apunte", "Sin recordatorio"]];
 function suppSchedule(f) {
   let when = f.supp_when || "diario", days = new Set(String(f.supp_days || "").split(",").filter((x) => x !== "").map(Number));
-  const time = h("input", { class: "input", type: "time", value: f.supp_time || "" });
+  const tp = timePill(f.supp_time ? f.supp_time.slice(0, 5) : "", false), time = tp.input;
   const notify = h("input", { type: "checkbox", class: "mv-sw", checked: f.supp_notify == null ? true : !!f.supp_notify });
+  // el texto de «Avisarme» cambia con la hora y el interruptor
+  time.addEventListener("change", () => draw()); notify.addEventListener("change", () => draw());
   const cyc = /^(\d+)\+(\d+)$/.exec(f.supp_cycle || "");
   const cycOn = h("input", { type: "checkbox", class: "mv-sw", checked: !!cyc });
   const cOn = h("input", { class: "input num", inputMode: "numeric", value: cyc ? cyc[1] : "21" }), cOff = h("input", { class: "input num", inputMode: "numeric", value: cyc ? cyc[2] : "7" });
@@ -2371,10 +2454,12 @@ function suppSchedule(f) {
     SUPP_OPTS.map(([k, t, d]) => h("div", { class: "opt" + (when === k ? " on" : ""), onclick: (e) => { if (e.target.closest(".wd")) return; when = k; draw(); } },
       h("span", { class: "rd" }), h("span", { class: "grow" }, h("b", null, t), d ? h("span", { class: "faint" }, d) : null,
         k === "dias" && when === "dias" ? h("span", { class: "wd" }, WD.map((x, i) => h("button", { type: "button", class: days.has(i) ? "on" : "", onclick: () => { days.has(i) ? days.delete(i) : days.add(i); draw(); } }, x))) : null))),
-    when !== "manual" ? h("div", { class: "grid2", style: { marginTop: "4px" } },
-      h("div", null, h("label", { class: "f" }, "Hora (opcional)"), time),
-      h("label", { class: "mv-type", style: { alignSelf: "end" } }, h("span", { class: "grow" }, h("b", null, "Avisarme"), h("span", { class: "faint sm" }, "A su hora y al cerrar el día")), notify)) : null,
-    when !== "manual" ? h("label", { class: "mv-type", style: { marginTop: "8px" } }, h("span", { class: "grow" }, h("b", null, "Con días de descanso"), h("span", { class: "faint sm" }, "Por ejemplo la píldora: 21 días sí y 7 no")), cycOn) : null,
+    // Hora y aviso juntos: sin hora no hay aviso a una hora (solo el recordatorio al cerrar el día), y así lo dice
+    when !== "manual" ? h("div", { class: "supp-when" },
+      h("div", { class: "sw-row" }, h("span", { class: "grow" }, h("b", null, "Hora"), h("span", { class: "faint sm" }, time.value ? "La de siempre: la propone al apuntarlo" : "Opcional")), tp.el),
+      h("label", { class: "sw-row" }, h("span", { class: "grow" }, h("b", null, "Avisarme"), h("span", { class: "faint sm" }, !notify.checked ? "Sin avisos" : time.value ? `A las ${time.value.slice(0, 5)} si no lo has tomado (con «Recuérdamelo en 1 h»)` : "Pon una hora para que te avise; sin hora, solo te lo recuerda al cerrar el día")), notify)) : null,
+    // Días de descanso (21+7…): era para la píldora, que ahora va en Ciclo. Solo sale si este suplemento ya los tenía.
+    when !== "manual" && cyc ? h("label", { class: "mv-type", style: { marginTop: "8px" } }, h("span", { class: "grow" }, h("b", null, "Con días de descanso"), h("span", { class: "faint sm" }, "Semanas sí y semanas no")), cycOn) : null,
     when !== "manual" && cycOn.checked ? h("div", { class: "grid3", style: { marginTop: "8px" } }, field("Días de toma", cOn), field("De descanso", cOff), field("Descanso desde", restIn)) : null,
     when !== "manual" && cycOn.checked ? cyclePreview() : null].flat().filter(Boolean)); };
   // Las próximas semanas: qué días toca y cuáles son de descanso. Tocando un día, el descanso empieza ese día.
@@ -2556,6 +2641,8 @@ function foodEditor(f, opt = {}) {
   // De dónde salen los valores: de la etiqueta (a mano), de Open Food Facts (la etiqueta, por su código) o estimados. Con eso, su estado.
   const src0 = f.source || "";
   let offCode = (src0.match(/(\d{8,14})/) || [])[1] || null;
+  // El código de antes, si lo cambias por otro al completarlo con Open Food Facts: se guarda por si quieres volver a él
+  let oldCode = f.old_code || null;
   const srcKind0 = /^open food facts/i.test(src0) ? "off" : isNew || f.status === "etiqueta" ? "etiqueta" : "estimacion";
   const srcSel = new EventTarget(); srcSel.value = srcKind0;
   // Dos opciones (Etiqueta / Estimación). Con Etiqueta: si tiene código de Open Food Facts, viene de ahí (sin casilla); si no, se puede escanear
@@ -2568,6 +2655,10 @@ function foodEditor(f, opt = {}) {
         h("button", { type: "button", class: on ? "on" : "", onclick: () => !on && setSrc(k === "etiqueta" && offCode ? "off" : k) }, l))),
       lbl && offCode ? h("div", { class: "ean-row" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, srcSel.value === "off" ? "Open Food Facts · código de barras" : "Código de barras · valores tuyos"), h("b", { class: "num" }, offCode)),
         h("button", { type: "button", class: "btn sm", onclick: async () => { try { await navigator.clipboard.writeText(offCode); toast("Código copiado"); } catch (_) { toast(offCode); } } }, "Copiar"))
+        : null,
+      oldCode && oldCode !== offCode ? h("div", { class: "ean-row old" }, icon("barcode"), h("div", { class: "grow" }, h("small", null, "Código anterior"), h("b", { class: "num" }, oldCode)),
+        h("button", { type: "button", class: "btn sm", title: "Volver a usar este código", onclick: () => { const c = oldCode; oldCode = offCode; offCode = c; dirtyF(); drawSrc(); } }, "Recuperar"),
+        h("button", { type: "button", class: "btn sm ghost", title: "Olvidar este código", onclick: () => { oldCode = null; dirtyF(); drawSrc(); } }, "Quitar"))
         : null].filter(Boolean));
   };
   srcSel.addEventListener("change", drawSrc); drawSrc();
@@ -2606,6 +2697,7 @@ function foodEditor(f, opt = {}) {
     if (!name.value.trim() || isNew) name.value = o.name || name.value;
     if (!brand.value.trim() && o.brand) brand.value = o.brand;
     if (o.alcohol_pct && !alc.value.trim()) { alc.value = String(o.alcohol_pct).replace(".", ","); drawAlc(); }
+    if (offCode && o.code && o.code !== offCode) oldCode = offCode;
     offCode = o.code; srcSel.value = "off"; drawSrc();
     if (completeBtn) completeBtn.classList.add("hidden");
     setTimeout(() => applyLock(), 0);
@@ -2628,6 +2720,7 @@ function foodEditor(f, opt = {}) {
   if (completeBtn) { const showCta = () => completeBtn.classList.toggle("hidden", srcSel.value === "off"); srcSel.addEventListener("change", showCta); showCta(); }
   // Suplementos: «Cuándo se toma» (sale si la categoría es Suplemento)
   const sched = suppSchedule(f);
+  sched.el.addEventListener("click", (e) => { if (e.target.closest(".opt, button, .wd, .sst-d")) dirtyF(); });  // elegir «cuándo» no es un input
   const showSched = () => sched.el.classList.toggle("hidden", !/suplement/i.test(cat.value));
   cat.addEventListener("input", showSched); showSched();
   // Si los valores vienen de Open Food Facts, quedan bloqueados; para cambiarlos se pasa a «a mano» (y deja de ser de Open Food Facts)
@@ -2648,7 +2741,7 @@ function foodEditor(f, opt = {}) {
     const twin = isNew && !(opt.off && opt.off.allow_dup) && (S.catalog.foods || []).find((x) => !x.deleted && norm(x.name) === norm(name.value.trim()) && norm(x.brand || "") === norm(brand.value.trim()));
     if (twin && !confirm(`Ya tienes «${dname(twin)}». ¿Crear otro igualmente?`)) return;
     const portions = md.portions;
-    const data = { ...(/suplement/i.test(cat.value) ? sched.data() : {}), ...((opt.off && opt.off.allow_dup) || twin ? { allow_dup: true } : {}), name: name.value.trim(), category: cat.value.trim() || null, brand: brand.value.trim() || null, status: status.value, source: sourceText(), notes: notes.value.trim() || null, portions, alcohol_pct: parseNum(alc.value) || null, ...(accept === true ? { reviewed: true } : {}), ...(!isNew && md.default_unit !== undefined ? { default_unit: md.default_unit || null } : {}) };
+    const data = { ...(/suplement/i.test(cat.value) ? sched.data() : {}), ...((opt.off && opt.off.allow_dup) || twin ? { allow_dup: true } : {}), name: name.value.trim(), category: cat.value.trim() || null, brand: brand.value.trim() || null, status: status.value, source: sourceText(), notes: notes.value.trim() || null, portions, alcohol_pct: parseNum(alc.value) || null, ...(!isNew || oldCode ? { old_code: oldCode && oldCode !== offCode ? oldCode : null } : {}), ...(accept === true ? { reviewed: true } : {}), ...(!isNew && md.default_unit !== undefined ? { default_unit: md.default_unit || null } : {}) };
     if (isNew) {
       const created = await act(() => api("POST", "/api/foods", data), "Producto creado");
       if (pendingImg && created) {
@@ -2660,6 +2753,7 @@ function foodEditor(f, opt = {}) {
       if (offImg && pendingImg === offImg) offPhotoBg(f.id, offImg);
     }
     sh.close();
+    if (opt.onSaved) opt.onSaved();
   };
   const fullOpts = { wide: true, sub: reviewSub(isNew, f) };
   const formFoot = () => [h("span", { class: "grow" }), ...saveButtons(isNew, f, save)];
@@ -2672,7 +2766,7 @@ function foodEditor(f, opt = {}) {
   }
   const sh = sheet(isNew ? "Nuevo producto" : f.name, body, [
     !isNew ? h("button", { class: "btn ghost danger", onclick: () => deleteFoodSheet(f, () => sh.close()) }, "Eliminar") : null,
-    h("span", { class: "grow" }), ...saveButtons(isNew, f, save)], { wide: true, guard: true, sub: reviewSub(isNew, f),
+    h("span", { class: "grow" }), ...saveButtons(isNew, f, save, () => sh)], { wide: true, guard: true, sub: reviewSub(isNew, f),
     titleExtra: isNew ? null : favButton(!!f.favorite, async (nv) => { await act(() => api("POST", `/api/foods/${f.id}/favorite`, { value: nv })); f.favorite = nv ? 1 : 0; }, "Quitar de favoritos", "Favorito: sale antes al buscar") });
   if (opt.off) applyOff(opt.off);
   applyLock();
@@ -2834,9 +2928,11 @@ function offPhotoBg(id, url) {
   };
   setTimeout(tick, 1200);
 }
-function saveButtons(isNew, item, save) {
-  const b = h("button", { class: "btn primary lg" }, "Guardar");
-  b.onclick = busyBtn(b, () => save(true));
+function saveButtons(isNew, item, save, getSheet) {
+  // Un producto que ya existe y abres solo para mirarlo: «Aceptar» (cierra); en cuanto cambias algo, «Guardar»
+  const b = h("button", { class: "btn primary lg" }, isNew || !getSheet ? "Guardar" : "Aceptar");
+  b.onclick = busyBtn(b, () => { const sh = getSheet && getSheet(); if (!isNew && sh && !sh.isDirty()) { sh.close(); return; } return save(true); });
+  if (!isNew && getSheet) setTimeout(() => { const sh = getSheet(); if (sh) sh.onDirty(() => { b.textContent = "Guardar"; }); }, 0);
   return [b];
 }
 function reviewSub(isNew, item) {
@@ -3238,7 +3334,7 @@ function evoGrid(P, ws, lastAvg, dW, avgN, cal) {
       strip = h("div", { class: "cyc-strip" }, Array.from({ length: L }, (_, i) => h("i", { class: (i >= s_.on ? "r" : "") + (i === s_.dia - 1 ? " on" : "") }))); }
     else if (pr) { const L = Math.round(pr.media), dn = Math.min(pr.dia, L), rl = Math.round(c.stats.regla_media || 5), fo = pr.fertil ? daysBetween(pr.inicio_ultima, pr.fertil[0]) : -1;
       strip = h("div", { class: "cyc-strip" }, Array.from({ length: L }, (_, i) => h("i", { class: (i < rl ? "b" : fo >= 0 && i >= fo && i <= fo + 5 ? "f" : "") + (i === dn - 1 ? " on" : "") }))); }
-    return card("♀", "#d0577e", "Ciclo", hd.big, "", hd.right ? `${hd.right[0]} ${hd.right[1]}` : hd.sub, strip, () => cycleSheet()); };
+    return card("♀", "#d0577e", "Ciclo", hd.big, "", hd.right ? `${hd.right[0]} ${hd.right[1]}` : hd.sub, strip, () => cycEvo()); };
   mk.alc = (a) => a && (a.dias_con || a.alguna_vez) ? card("🍷", "#9b4d6a", "Alcohol y descanso", fmt(a.por_semana_g), "g/semana",
     a.con && a.sin && a.con.recuperacion != null && a.sin.recuperacion != null ? `Recuperación ${fmt(a.con.recuperacion)} con alcohol, ${fmt(a.sin.recuperacion)} sin` : a.dias_con ? `${a.dias_con} día${a.dias_con > 1 ? "s" : ""} con alcohol ${per}` : `Nada de alcohol ${per}`,
     sparkBars(a.dias.slice(-16).map((x) => x.g), "#9b4d6a"), () => alcoholSheet(a)) : null;
@@ -4826,6 +4922,7 @@ const dWk = (d) => dateLabel(d, { weekday: "short", day: "numeric", month: "shor
 // Lo principal en una línea: «Día 18 · regla en 12–14 días», «Píldora · día 17 de 21», «Descanso · vuelves el lun 8»…
 function cycHead(c) {
   const p = c.pildora, pr = c.prediccion;
+  const rel = (d) => relTo(c.hoy || todayISO(), d);  // «en 4 días» desde el día que se está viendo
   if (c.metodo === "pildora") {
     const s = p && p.estado;
     if (!s) return { big: "Píldora", sub: "Configúrala en Ajustes → Ciclo", right: null };
@@ -4839,7 +4936,8 @@ function cycHead(c) {
   const a = Math.max(0, pr.en_dias - (daysBetween(pr.desde, pr.proxima))), b = pr.en_dias + daysBetween(pr.proxima, pr.hasta);
   return { big: `Día ${pr.dia}`, sub: `del ciclo · ${CY_FASE[pr.fase]}`, right: ["Próxima regla", a === b ? `en ${a} días` : `en ${a}–${b} días`, `${dShort(pr.desde)} – ${dShort(pr.hasta)}`] };
 }
-const rel = (d) => { const n = daysBetween(todayISO(), d); return n <= 0 ? "hoy" : n === 1 ? "mañana" : `en ${n} días`; };
+const relTo = (base, d) => { const n = daysBetween(base, d); return n <= 0 ? (base === todayISO() ? "hoy" : "ese día") : n === 1 ? (base === todayISO() ? "mañana" : "al día siguiente") : `en ${n} días`; };
+const rel = (d) => relTo(todayISO(), d);
 // Estado de cada día para el calendario: regla apuntada, manchado, prevista, fértil; con píldora, toma o descanso
 function cycDayState(c, d) {
   const x = c.dias[d], pr = c.prediccion, p = c.pildora;
@@ -4857,45 +4955,61 @@ function cycDayState(c, d) {
   if (x && ((x.symptoms || []).length || x.mood || x.note || x.sex || x.test)) cls.push("cy-dot");
   return cls;
 }
-function cycCalendar(c, month, onDay) {
+// Con la píldora: qué tocaba ese día (toma o descanso) y si se tomó (para el calendario y la ficha del día)
+function cycPillDay(c, d) {
+  const p = c.pildora; if (c.metodo !== "pildora" || !p || !p.inicio || !p.pauta) return null;
+  const [on, off] = p.pauta.split("+").map(Number), k = daysBetween(p.inicio, d);
+  if (k < 0) return null;
+  const take = !off || k % (on + off) < on;
+  return { take, tomada: (p.tomadas || []).includes(d) };
+}
+function cycCalendar(c, month, onDay, sel) {
   const t = todayISO(), m0 = month + "-01", dow = (iso) => (new Date(iso + "T12:00").getDay() + 6) % 7;
   const first = addDays(m0, -dow(m0)), g = h("div", { class: "cy-cal" }, ["L", "M", "X", "J", "V", "S", "D"].map((x) => h("span", { class: "cy-wd" }, x)));
   for (let i = 0; i < 42; i++) {
     const d = addDays(first, i);
     if (i >= 35 && d.slice(0, 7) !== month) break;
-    const cls = cycDayState(c, d), out = d.slice(0, 7) !== month;
-    g.append(h("button", { type: "button", class: "cy-d " + cls.join(" ") + (d === t ? " today" : "") + (out ? " out" : "") + (d > t ? " fut" : ""),
-      disabled: d > t, onclick: () => onDay(d) }, String(+d.slice(8))));
+    const cls = cycDayState(c, d), out = d.slice(0, 7) !== month, pd = cycPillDay(c, d);
+    // con la píldora: un check si la tomaste ese día; si tocaba y no está marcada, un punto rojo
+    const mark = pd && pd.take && d <= t ? h("i", { class: "cy-pm " + (pd.tomada ? "ok" : d < t ? "miss" : "") }) : null;
+    g.append(h("button", { type: "button", class: "cy-d " + cls.join(" ") + (d === t ? " today" : "") + (d === sel ? " sel" : "") + (out ? " out" : "") + (d > t ? " fut" : ""),
+      disabled: d > t, onclick: () => onDay(d) }, String(+d.slice(8)), mark));
   }
   return g;
 }
-async function cycleSheet(month) {
+// Ficha del ciclo (desde Hoy o al tocar su línea): el día que estás viendo en Hoy (hoy u otro), con la píldora de ESE día
+async function cycleSheet(month, day) {
   let c;
+  const t = todayISO();
+  day = day && day <= t ? day : t;
   const sh = sheet("Ciclo", h("div", { class: "sk-load" }, h("i", { class: "spin" }), "Cargando…"), null, { key: "ciclo" });
-  try { c = await api("GET", "/api/ciclo"); } catch (e) { sh.close(); return toast(e.message, { error: true }); }
-  month = month || todayISO().slice(0, 7);
-  const reload = async () => { try { c = await api("GET", "/api/ciclo"); draw(); refresh().catch(() => {}); } catch (e) { toast(e.message, { error: true }); } };
+  const load = () => api("GET", "/api/ciclo?date=" + day);
+  try { c = await load(); } catch (e) { sh.close(); return toast(e.message, { error: true }); }
+  month = month || day.slice(0, 7);
+  const reload = async () => { try { c = await load(); draw(); refresh().catch(() => {}); } catch (e) { toast(e.message, { error: true }); } };
   const draw = () => {
     if (!sh.el.isConnected) return;
-    const hd = cycHead(c), st = c.stats, p = c.pildora, pill = c.metodo === "pildora";
+    const hd = cycHead(c), st = c.stats, p = c.pildora, pill = c.metodo === "pildora", isT = day === t;
     const mLab = cap1(new Date(month + "-15T12:00").toLocaleDateString("es-ES", { month: "long", year: "numeric" }));
     const kv = (l, v, s_) => h("div", { class: "cy-kv" }, h("span", null, l), h("b", { class: "num" }, v), s_ ? h("small", { class: "faint" }, " · " + s_) : null);
-    const leg = pill ? [["cy-take", "Toma"], ["cy-rest", "Descanso (sangrado)"], ["cy-bl", "Sangrado apuntado"]]
+    const leg = pill ? [["cy-take", "Toma"], ["cy-rest", "Descanso (sangrado)"], ["cy-bl", "Sangrado apuntado"], ["cy-pm-ok", "Tomada"]]
       : [["cy-bl", "Regla"], ["cy-pred", "Prevista"], ...(c.metodo === "ninguno" ? [["cy-fer", "Días fértiles (estimados)"]] : [])];
+    const dl = isT ? "hoy" : dWk(day);
     sh.set("Ciclo", [
+      !isT ? h("div", { class: "cy-day-note" }, icon("cal"), h("span", null, "Viendo el ", h("b", null, dateLabel(day, { weekday: "long", day: "numeric", month: "long" })))) : null,
       h("div", { class: "cy-top" }, h("div", { class: "grow" }, h("b", { class: "cy-big" }, hd.big), h("span", { class: "faint" }, hd.sub)),
         hd.right ? h("div", { class: "cy-r" }, h("span", { class: "faint" }, hd.right[0]), h("b", null, hd.right[1]), h("small", { class: "faint" }, hd.right[2])) : null),
       st.irregular && !pill ? h("div", { class: "note warn" }, `Tus últimos ciclos varían bastante (de ${st.min} a ${st.max} días). Es frecuente, pero si sigue así o cambia de golpe, coméntalo con tu médico.`) : null,
-      pill && p && p.toca_hoy ? h("div", { class: "cy-pill" }, h("b", null, "Píldora de hoy"), h("span", { class: "grow faint" }, p.hora ? "a las " + p.hora : ""),
-        h("button", { class: "btn sm" + (p.tomada ? " primary" : ""), onclick: async () => { await cycTake(p, p.tomada); reload(); } }, p.tomada ? [icon("check"), " Tomada"] : "Marcar tomada")) : null,
+      pill && p && p.toca_hoy ? h("div", { class: "cy-pill" }, h("b", null, isT ? "Píldora de hoy" : `Píldora del ${dl}`), h("span", { class: "grow faint" }, p.hora ? "a las " + p.hora : ""),
+        h("button", { class: "btn sm" + (p.tomada ? " primary" : ""), onclick: async () => { await cycTake(p, p.tomada, day); reload(); } }, p.tomada ? [icon("check"), " Tomada"] : "Marcar tomada")) : null,
       h("div", { class: "cy-calw" },
         h("div", { class: "cy-mh" }, h("button", { class: "icon-btn", onclick: () => { month = addDays(month + "-01", -1).slice(0, 7); draw(); } }, icon("left")),
-          h("b", { class: "grow" }, mLab), h("button", { class: "icon-btn", disabled: month >= todayISO().slice(0, 7), onclick: () => { month = addDays(month + "-28", 7).slice(0, 7); draw(); } }, icon("right"))),
-        cycCalendar(c, month, (d) => cycDaySheet(c, d, reload)),
-        h("div", { class: "cy-leg" }, leg.map(([k, l]) => h("span", null, h("i", { class: "cy-d " + k }), l)))),
+          h("b", { class: "grow" }, mLab), h("button", { class: "icon-btn", disabled: month >= t.slice(0, 7), onclick: () => { month = addDays(month + "-28", 7).slice(0, 7); draw(); } }, icon("right"))),
+        cycCalendar(c, month, (d) => cycDaySheet(c, d, reload), day),
+        h("div", { class: "cy-leg" }, leg.map(([k, l]) => h("span", null, h("i", { class: k === "cy-pm-ok" ? "cy-pm ok" : "cy-d " + k }), l)))),
       h("div", { class: "row2" },
         h("button", { class: "btn", onclick: () => cycPeriodSheet(c, reload) }, pill ? "Apuntar sangrado" : "Apuntar regla"),
-        h("button", { class: "btn", onclick: () => cycDaySheet(c, todayISO(), reload) }, "Apuntar hoy")),
+        h("button", { class: "btn", onclick: () => cycDaySheet(c, day, reload) }, isT ? "Apuntar hoy" : `Apuntar el ${dl}`)),
       pill ? h("div", { class: "sec-t" }, "Toma") : h("div", { class: "sec-t" }, "Tus ciclos"),
       pill ? h("div", { class: "cy-kvs" }, p ? kv("Tomadas este blíster", `${p.tomadas_blister} / ${p.de_blister}`) : null, p ? kv("Olvidos (90 días)", String(p.olvidos_90)) : null)
         : h("div", { class: "cy-kvs" }, kv("Duración media", st.media ? `${fmt(st.media)} días` : "—", st.min && st.max && st.min !== st.max ? `${st.min}–${st.max}` : null),
@@ -4903,11 +5017,15 @@ async function cycleSheet(month) {
       c.peso && c.peso.kg != null ? [h("div", { class: "sec-t" }, "Peso"), h("div", { class: "cy-kvs" }, kv("Antes de la regla", `${c.peso.kg > 0 ? "+" : ""}${fmt(c.peso.kg, 1)} kg`, "retención, de media"))] : null,
       h("div", { class: "note" }, "Los 5 días antes de la regla el peso de la báscula no cuenta para calibrar el gasto: sube por la retención de líquidos."),
       h("div", { class: "note" }, pill ? "Con la píldora combinada no hay ovulación: no se calculan días fértiles. El sangrado suele llegar en el descanso." : "Las predicciones son orientativas: no sirven como método anticonceptivo."),
-    ].flat().filter(Boolean), null, { titleExtra: h("button", { class: "icon-btn", title: "Ajustes del ciclo", onclick: () => cycSettingsSheet(c, reload) }, icon("gear")) });
+      cycSettingsRow(c, reload),
+    ].flat().filter(Boolean), null, {});
   };
   draw();
 }
-// Marcar / desmarcar la píldora de hoy (se guarda como su toma, igual que un suplemento)
+// Ajustes del ciclo: abajo del todo, como una fila más (antes era un engranaje junto al título)
+const cycSettingsRow = (c, reload) => h("div", { class: "set-list cy-setl" }, h("button", { type: "button", class: "set-row", onclick: () => cycSettingsSheet(c, reload) },
+  h("span", { class: "set-ic" }, icon("gear")), h("span", { class: "grow" }, h("b", null, "Ajustes del ciclo"), h("span", null, c.metodo === "pildora" ? "Píldora, pauta, hora y avisos" : c.metodo === "otro" ? "Anticonceptivo y avisos" : "Anticonceptivo, avisos y relaciones")), icon("right")));
+// Marcar / desmarcar la píldora de un día (se guarda como su toma, igual que un suplemento; vale también en un día cerrado)
 async function cycTake(p, undo, d = todayISO()) {
   if (undo) {
     const st = await api("GET", "/api/state?date=" + d), es = Object.values(st.meals).flatMap((m) => m.entries).filter((e) => e.food_id === p.id);
@@ -4916,6 +5034,59 @@ async function cycTake(p, undo, d = todayISO()) {
   const f = await api("GET", "/api/foods/" + p.id), u = (f.units || []).find((x) => String(x.key).startsWith("p:")) || (f.units || [])[0];
   return act(() => api("POST", "/api/entries", { date: d, food_id: p.id, unit_key: u ? u.key : "x", quantity: 1, meal: "otro", time: d === todayISO() ? nowHHMM() : null }), "Píldora tomada");
 }
+// Ciclo desde Evolución: con el periodo (‹ mes ›, calendario y «Días») como las demás fichas; lo de ese periodo y la
+// comparación de los días con regla frente al resto (como «Alcohol y descanso»)
+const cycReopen = async () => { const R2 = SR || evoR(); return cycleEvoSheet(await api("GET", `/api/ciclo?desde=${R2.from}&hasta=${R2.to}`)); };
+async function cycEvo() { try { await cycReopen(); } catch (e) { toast(e.message, { error: true }); } }
+function cycleEvoSheet(c) {
+  const R = SR || evoR(), P = c.periodo || { dias: [] }, ds = P.dias, pill = c.metodo === "pildora", t = todayISO();
+  const reload = () => cycReopen().catch(() => {});
+  const nB = ds.filter((x) => CY_BLEED.includes(x.flow)).length, nSp = ds.filter((x) => x.flow === "manchado").length;
+  const tom = ds.filter((x) => x.pildora === "tomada").length, olv = ds.filter((x) => x.pildora === "olvido").length;
+  const symC = {}; ds.forEach((x) => (x.symptoms || []).forEach((k) => { symC[k] = (symC[k] || 0) + 1; }));
+  const symL = Object.entries(symC).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k, n]) => `${((c.opciones.sintomas.find((o) => o[0] === k) || [0, k])[1]).toLowerCase()} (${n})`);
+  // las reglas (o sangrados) del periodo: tramos seguidos de días con sangrado
+  const runs = []; for (const x of ds) { if (!CY_BLEED.includes(x.flow)) continue; const L = runs[runs.length - 1]; if (L && daysBetween(L.b, x.fecha) <= 2) L.b = x.fecha; else runs.push({ a: x.fecha, b: x.fecha }); }
+  const kpi = (l, v, s_) => h("div", { class: "kpi" }, h("div", { class: "l" }, l), h("div", { class: "v num" }, v), h("div", { class: "s" }, s_ || ""));
+  const inP = R.from <= t && t <= R.to, hd = inP ? cycHead(c) : null;
+  const months = []; for (let m = R.from.slice(0, 7); m <= R.to.slice(0, 7) && months.length < 2; m = addDays(m + "-28", 7).slice(0, 7)) months.push(m);
+  const cmp = c.comparacion, A = cmp && cmp.sin, B = cmp && cmp.con;
+  const row = (l, k, f) => { const a0 = A && A[k], b0 = B && B[k]; if (a0 == null && b0 == null) return null;
+    return h("div", { class: "alc-r" }, h("span", null, l), h("b", { class: "num" }, a0 == null ? "—" : f(a0)), h("b", { class: "num" }, b0 == null ? "—" : f(b0))); };
+  const lastD = [...ds].reverse().find((x) => x.flow || (x.symptoms || []).length || x.mood || x.pildora === "tomada") || ds[ds.length - 1];
+  return pgSheet("Ciclo", [
+    ds.length ? pgDays(pill ? "la píldora y lo apuntado cada día" : "lo apuntado cada día", () => cycDaysSheet(c, reload)) : null,
+    hd ? h("div", { class: "cy-top" }, h("div", { class: "grow" }, h("b", { class: "cy-big" }, hd.big), h("span", { class: "faint" }, hd.sub)),
+      hd.right ? h("div", { class: "cy-r" }, h("span", { class: "faint" }, hd.right[0]), h("b", null, hd.right[1]), h("small", { class: "faint" }, hd.right[2])) : null) : null,
+    h("div", { class: "kpis k3" },
+      kpi(pill ? "Días de sangrado" : "Días de regla", String(nB), nSp ? `y ${nSp} de manchado` : runs.length ? (runs.length === 1 ? "1 regla" : `${runs.length} reglas`) : R.per),
+      pill ? kpi("Píldoras", `${tom}`, olv ? `${olv} sin marcar` : "ninguna olvidada") : kpi("Ciclo medio", c.stats.media ? `${fmt(c.stats.media)} d` : "—", c.stats.ciclos ? `${c.stats.ciclos} ciclos apuntados` : ""),
+      kpi("Síntomas", String(Object.values(symC).reduce((a, n) => a + n, 0)), symL.length ? symL.join(", ") : "ninguno apuntado")),
+    R.days <= 62 ? h("div", { class: "card panel flat cy-calw" }, months.map((m) => [months.length > 1 ? h("div", { class: "hrb-st" }, cap1(new Date(m + "-15T12:00").toLocaleDateString("es-ES", { month: "long" }))) : null,
+      cycCalendar(c, m, (d) => cycDaySheet(c, d, reload))]).flat())
+      : runs.length ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, pill ? "Sangrados" : "Reglas"),
+        h("div", { class: "cy-runs" }, runs.map((r) => h("span", null, r.a === r.b ? dShort(r.a) : `${dShort(r.a)} – ${dShort(r.b)}`)))) : null,
+    cmp && A && B ? h("div", { class: "card panel flat" }, h("div", { class: "hrb-st", style: { marginTop: 0 } }, pill ? "Días con sangrado frente al resto" : "Días con regla frente al resto"),
+      h("div", { class: "alc-r alc-h" }, h("span"), h("span", null, `Resto (${A.dias})`), h("span", null, `${pill ? "Sangrado" : "Regla"} (${B.dias})`)),
+      row("Sueño", "dormido_min", hmDur), row("Puntos del sueño", "puntos", fmt), row("Recuperación", "recuperacion", fmt), row("Pulso dormido", "fc", (v) => fmt(v) + " lpm"),
+      row("HRV", "hrv", (v) => fmt(v) + " ms"), row("Pulso en reposo", "fc_reposo", (v) => fmt(v) + " lpm"), row("Pasos", "pasos", fmt), row("Comido", "kcal", (v) => fmt(v) + " kcal"),
+      row("Síntomas al día", "sintomas", (v) => fmt(v, 1)), row("Ánimo bajo", "animo_bajo_pct", (v) => fmt(v) + " %"),
+      h("div", { class: "faint sm", style: { marginTop: "8px" } }, `Últimos 6 meses (desde el ${dShort(cmp.desde)}). «Resto»: días a más de 3 días de un sangrado; los de alrededor no cuentan. La noche es la que acaba esa mañana; lo comido, de los días cerrados.`))
+      : h("div", { class: "note" }, `Cuando tengas apuntad${pill ? "os sangrados" : "as reglas"} (aquí o en Apple Salud), sale cómo son esos días frente al resto: sueño, recuperación, pulso, pasos, lo que comes y los síntomas.`),
+    cycSettingsRow(c, reload)], cycReopen);
+}
+// «Días» del ciclo: cada día del periodo con la píldora, el sangrado y lo apuntado; tocando uno, su ficha
+function cycDaysSheet(c, reload) {
+  const ds = [...((c.periodo || {}).dias || [])].reverse(), pill = c.metodo === "pildora";
+  const flowL = Object.fromEntries(CY_FLOW), moodL = Object.fromEntries(CY_MOOD), symL = Object.fromEntries(c.opciones.sintomas);
+  const PL = { tomada: ["ok", "Píldora tomada"], olvido: ["miss", "Sin marcar"], toca: ["", "Toca hoy"], descanso: ["rest", "Descanso"] };
+  const sh = sheet("Ciclo · días", h("div", { class: "list cy-days" }, ds.map((x) => { const pl = pill && x.pildora ? PL[x.pildora] : null;
+    const sub = [pl ? pl[1] : null, x.flow && x.flow !== "nada" ? "sangrado " + flowL[x.flow].toLowerCase() : null, ...(x.symptoms || []).map((k) => (symL[k] || k).toLowerCase()), x.mood ? moodL[x.mood].toLowerCase() : null, x.note || null].filter(Boolean).join(" · ");
+    return h("div", { class: "item b", onclick: () => cycDaySheet(c, x.fecha, async () => { sh.close(); reload && (await reload()); }) },
+      h("span", { class: "cy-dd " + (CY_BLEED.includes(x.flow) ? "cy-bl" : x.flow === "manchado" ? "cy-sp" : "") }, String(+x.fecha.slice(8))),
+      h("div", { class: "it-m" }, h("div", { class: "nm" }, cap1(dWk(x.fecha))), h("div", { class: "sub" }, sub || "Nada apuntado")),
+      pl ? h("i", { class: "cy-pm " + pl[0] }) : null, h("span", { class: "chev" }, icon("right"))); })), null, { key: "cydays", sub: "Toca un día para apuntar o cambiar" });
+}
 // La ficha de un día: sangrado, síntomas, ánimo, relaciones y pruebas (todo opcional), y una nota
 function cycDaySheet(c, d, done) {
   const x = c.dias[d] || {}, v = { flow: x.flow || null, symptoms: new Set(x.symptoms || []), mood: x.mood || null, sex: x.sex || null, test: x.test || null };
@@ -4923,7 +5094,15 @@ function cycDaySheet(c, d, done) {
   const one = (k, opts) => h("div", { class: "chips cy-ch" }, opts.map(([val, l]) => h("button", { type: "button", class: "chip" + (v[k] === val ? " on" : ""), onclick: (e) => { v[k] = v[k] === val ? null : val; draw(); } }, l)));
   const many = () => h("div", { class: "chips cy-ch" }, c.opciones.sintomas.map(([val, l]) => h("button", { type: "button", class: "chip" + (v.symptoms.has(val) ? " on" : ""), onclick: () => { v.symptoms.has(val) ? v.symptoms.delete(val) : v.symptoms.add(val); draw(); } }, l)));
   const box = h("div");
+  // Con la píldora, arriba: si tocaba ese día, marcarla (o desmarcarla), también en días pasados
+  const pd = cycPillDay(c, d);
+  let tomada = pd ? pd.tomada : false;
+  const pillRow = () => pd && pd.take ? h("div", { class: "cy-pill" }, h("b", null, "Píldora"), h("span", { class: "grow faint" }, tomada ? "tomada" : d < todayISO() ? "sin marcar" : ""),
+    h("button", { type: "button", class: "btn sm" + (tomada ? " primary" : ""), onclick: async () => { try { await cycTake(c.pildora, tomada, d); tomada = !tomada;
+      const L = c.pildora.tomadas || (c.pildora.tomadas = []); if (tomada) L.push(d); else c.pildora.tomadas = L.filter((y) => y !== d); draw(); done && done(); } catch (e) { /* ya avisado */ } } },
+      tomada ? [icon("check"), " Tomada"] : "Marcar tomada")) : pd && !pd.take ? h("div", { class: "note" }, "Día de descanso de la píldora") : null;
   const draw = () => box.replaceChildren(...[
+    pillRow(),
     x.salud ? h("div", { class: "note" }, "La regla de este día viene de Apple Salud; si la cambias aquí, manda lo de aquí.") : null,
     h("div", { class: "sec-t" }, "Sangrado"), one("flow", CY_FLOW),
     h("div", { class: "sec-t" }, "Síntomas"), many(),
@@ -4989,14 +5168,14 @@ function cycleBlock(st, closed) {
   const c = st.ciclo; if (!c) return null;
   const p = c.pildora, isToday = st.date === st.today;
   const pseudo = { metodo: c.metodo, pildora: p, prediccion: c.prediccion }, hd = cycHead(pseudo);
-  const right = c.metodo === "pildora" && p && p.toca_hoy && isToday
-    ? h("button", { class: "supp-ck" + (p.tomada ? " on" : ""), title: p.tomada ? "Desmarcar" : "Marcar tomada", onclick: async (e) => { e.stopPropagation(); if (!closed) { await cycTake(p, p.tomada, st.date); } } }, p.tomada ? icon("check") : null)
+  const right = c.metodo === "pildora" && p && p.toca_hoy
+    ? h("button", { class: "supp-ck" + (p.tomada ? " on" : ""), title: p.tomada ? "Desmarcar" : "Marcar tomada", onclick: async (e) => { e.stopPropagation(); await cycTake(p, p.tomada, st.date); } }, p.tomada ? icon("check") : null)
     : !closed && isToday ? h("button", { class: "btn sm", onclick: async (e) => { e.stopPropagation(); const cc = await api("GET", "/api/ciclo"); cycDaySheet(cc, st.date, () => refresh().catch(() => {})); } }, c.apuntado ? "Editar" : "Apuntar") : null;
   const pillDay = c.metodo === "pildora" && p && p.toca_hoy;
   const sub = (pillDay ? [p.tomada ? "tomada" : p.hora ? "a las " + p.hora : null, hd.right ? `${hd.right[0].toLowerCase()} ${hd.right[1]}` : null]
     : [hd.right ? `${hd.right[0].toLowerCase()} ${hd.right[1]}` : hd.sub, c.apuntado && c.apuntado.flow && c.apuntado.flow !== "nada" ? "sangrado " + c.apuntado.flow : null]).filter(Boolean).join(" · ");
-  return h("div", { class: "meal cyc-b" }, h("div", { class: "meal-h" }, h("h3", null, "Ciclo"), h("span", { class: "grow" }), h("button", { class: "add-btn", onclick: () => cycleSheet() }, "Ver", icon("right"))),
-    h("div", { class: "list" }, h("div", { class: "item b cyc-it", onclick: () => cycleSheet() }, h("span", { class: "cyc-ic" }, "♀"),
+  return h("div", { class: "meal cyc-b" }, h("div", { class: "meal-h" }, h("h3", null, "Ciclo"), h("span", { class: "grow" }), h("button", { class: "add-btn", onclick: () => cycleSheet(null, st.date) }, "Ver", icon("right"))),
+    h("div", { class: "list" }, h("div", { class: "item b cyc-it", onclick: () => cycleSheet(null, st.date) }, h("span", { class: "cyc-ic" }, "♀"),
       h("div", { class: "it-m" }, h("div", { class: "nm" }, h("span", { class: "ell" }, pillDay ? `Píldora · ${hd.big.toLowerCase()} de ${p.estado.on}` : hd.big)), h("div", { class: "sub" }, sub)), right)));
 }
 

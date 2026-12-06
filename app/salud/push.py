@@ -108,13 +108,18 @@ def _encrypt(sub, data: bytes):
     return salt + struct.pack(">IB", 4096, len(as_pub)) + as_pub + body
 
 
-def send(base_dir, sub, title, body, url="/", tag=None, detail=False):
+def send(base_dir, sub, title, body, url="/", tag=None, detail=False, key=None, actions=None):
     """Manda un aviso a una suscripción. Devuelve el código HTTP (404/410 = ya no existe: hay que borrarla).
     Con detail=True, (código, motivo que da el servicio de avisos) para poder ver por qué falla."""
     key, pub = vapid(base_dir)
     ep = sub["endpoint"]
     aud = "/".join(ep.split("/")[:3])
-    data = json.dumps({"title": title, "body": body, "url": url, "tag": tag}, ensure_ascii=False).encode()
+    msg = {"title": title, "body": body, "url": url, "tag": tag}
+    if key:
+        msg["key"] = key
+    if actions:  # botones en el aviso (Android): «Tomado», «En 1 h»…
+        msg["actions"] = actions
+    data = json.dumps(msg, ensure_ascii=False).encode()
     req = urllib.request.Request(ep, data=_encrypt(sub, data), method="POST", headers={
         "TTL": "43200", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "Urgency": "normal",
         "Authorization": "vapid t=%s, k=%s" % (_jwt(key, aud), pub)})
@@ -189,13 +194,22 @@ def set_prefs(conn, data, source="web"):
     return prefs(conn)
 
 
-def notify(base_dir, conn, title, body, url="/", tag=None, key=None):
-    """Manda a todos los dispositivos de la persona (una sola vez por `key`). Borra las suscripciones caducadas."""
+# Botones de cada tipo de aviso (en Android salen debajo del aviso; en el iPhone no hay botones: se toca y se abre la app)
+ACTIONS = {"supp": [{"action": "tomado", "title": "Tomado"}, {"action": "luego", "title": "Recuérdamelo en 1 h"}],
+           "pasos": [{"action": "luego", "title": "Recuérdamelo en 1 h"}],
+           "cierre": [{"action": "luego", "title": "Más tarde"}], "pesaje": [{"action": "luego", "title": "Mañana"}]}
+
+
+def notify(base_dir, conn, title, body, url="/", tag=None, key=None, base_key=None):
+    """Manda a todos los dispositivos de la persona (una sola vez por `key`). Borra las suscripciones caducadas.
+    `base_key`: la clave del aviso original (si es un recordatorio pospuesto), la que llevan los botones."""
     if key and conn.execute("SELECT 1 FROM push_log WHERE key=?", (key,)).fetchone():
         return 0
     n = 0
+    bk = base_key or key
+    acts = ACTIONS.get((bk or "").split(":")[0])
     for s in rows(conn.execute("SELECT * FROM push_subs")):
-        code = send(base_dir, s, title, body, url, tag)
+        code = send(base_dir, s, title, body, url, tag, key=bk, actions=acts)
         if code in (404, 410):
             conn.execute("DELETE FROM push_subs WHERE endpoint=?", (s["endpoint"],))
         elif 200 <= code < 300:
@@ -275,10 +289,79 @@ def due(conn, now):
     return out
 
 
+# ------------------------------------------------------------------ posponer («Recuérdamelo en 1 h») y «Tomado» desde el aviso ---
+
+def _snoozes(conn):
+    from .core import get_setting
+    try:
+        return json.loads(get_setting(conn, "avisos_pospuestos") or "{}") or {}
+    except ValueError:
+        return {}
+
+
+def _save_snoozes(conn, d):
+    from .core import set_setting
+    set_setting(conn, "avisos_pospuestos", json.dumps(d), "push")
+
+
+def action(conn, key, what, now, minutes=60):
+    """Lo que se pulsa en un aviso. «luego»: vuelve a avisar dentro de `minutes` (si para entonces sigue tocando);
+    «tomado»: apunta el suplemento de ese aviso (con la hora de ahora)."""
+    from . import core
+    key = str(key or "")
+    if not key or ":" not in key:
+        raise ValueError("Aviso no válido")
+    if what == "luego":
+        kind = key.split(":")[0]
+        if kind == "pesaje":  # «Mañana»
+            minutes = max(minutes, 20 * 60)
+        sn = _snoozes(conn)
+        n = (sn.get(key) or {}).get("n", 0) + 1
+        sn[key] = {"at": (now + __import__("datetime").timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M"), "n": n}
+        # lo que ya caducó (de otros días) se limpia
+        today_ = now.date().isoformat()
+        sn = {k: v for k, v in sn.items() if v.get("at", "")[:10] >= core.shift(today_, -1)}
+        _save_snoozes(conn, sn)
+        return {"ok": True, "pospuesto": sn[key]["at"][11:16]}
+    if what == "tomado":
+        p = key.split(":")
+        if p[0] != "supp" or len(p) < 3:
+            raise ValueError("Este aviso no se puede marcar como tomado")
+        fid, d = int(p[1]), p[2]
+        if core.supplements_taken(conn, d).get(fid) is not None or any(r[0] == fid for r in conn.execute(
+                "SELECT food_id FROM entries WHERE date=? AND deleted_at IS NULL AND food_id=?", (d, fid))):
+            return {"ok": True, "ya": True}
+        f = core.N.get_food(conn, fid)
+        opts = core.N.unit_options(conn, f)
+        u = next((o for o in opts if o["key"] == f.get("default_unit")), None) or next((o for o in opts if o["key"].startswith("p:")), None) or (opts[0] if opts else None)
+        core.add_entry(conn, {"date": d, "food_id": fid, "unit_key": u["key"] if u else "x", "quantity": 1, "meal": "otro",
+                              "time": now.strftime("%H:%M") if d == now.date().isoformat() else None}, "aviso")
+        sn = _snoozes(conn)
+        if sn.pop(key, None):
+            _save_snoozes(conn, sn)
+        return {"ok": True}
+    raise ValueError("Acción no válida")
+
+
 def tick(base_dir, conn, now):
     if not conn.execute("SELECT 1 FROM push_subs").fetchone():
         return 0
     n = 0
-    for key, title, body, url in due(conn, now):
+    items = due(conn, now)
+    for key, title, body, url in items:
         n += notify(base_dir, conn, title, body, url, tag=key.split(":")[0], key=key)
+    # Recordatorios pospuestos: si sigue tocando a esa hora (no lo has tomado, sigue sin cerrar…), se manda otra vez
+    sn = _snoozes(conn)
+    if sn:
+        cur = {k: (t, b, u) for k, t, b, u in items}
+        hm, changed = now.strftime("%Y-%m-%dT%H:%M"), False
+        for k, v in list(sn.items()):
+            if v.get("at", "") > hm:
+                continue
+            if k in cur:
+                t, b, u = cur[k]
+                n += notify(base_dir, conn, t, b, u, tag=k.split(":")[0], key="%s:p%d" % (k, v.get("n", 1)), base_key=k)
+            sn.pop(k); changed = True
+        if changed:
+            _save_snoozes(conn, sn)
     return n

@@ -1128,3 +1128,46 @@ class TestRelojEntrenosYSueno(Base):
         w1 = self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "10:00", 30, "Correr")).lastrowid
         w2 = self.conn.execute("INSERT INTO workouts(date, start_time, duration_min, title) VALUES(?,?,?,?)", (d, "10:31", 59, "Fuerza")).lastrowid
         self.assertEqual([x["workout_id"] for x in W.detected(self.conn, d)], [w1, w2])
+
+
+class TestRonda7Dic(Base):
+    def test_alcohol_deducido(self):
+        g = core.guess_alcohol
+        self.assertAlmostEqual(g("Pinta de cerveza", None, "568 ml"), 22.4, places=1)
+        self.assertAlmostEqual(g("Caña", "2 cañas"), 15.8, places=1)
+        self.assertIsNone(g("Cerveza sin alcohol", "1 lata"))
+        self.assertIsNone(g("Patatas bravas", "media ración"))
+        e = core.add_estimate(self.conn, {"date": D1, "meal": "otro", "name": "Heineken", "kcal": 139, "note": "lata de 330 ml"}, "web")
+        self.assertAlmostEqual(e["alcohol_g"], 13.0, places=1)
+
+    def test_convertir_en_producto(self):
+        e = core.add_estimate(self.conn, {"date": D1, "meal": "cena", "name": "Croquetas caseras", "unit_label": "3 unidades",
+                                          "kcal": 210, "protein_g": 6, "carbs_g": 18, "fat_g": 12}, "web")
+        before = core.day_state(self.conn, D1)["totals"]["kcal"]
+        r = core.entry_to_food(self.conn, e["id"], "web")
+        self.assertEqual(r["entry"]["kind"], "producto")
+        self.assertEqual(r["food"]["portions"][0]["label"], "1 unidad")
+        self.assertAlmostEqual(r["food"]["portions"][0]["kcal"], 70, places=1)
+        self.assertAlmostEqual(core.day_state(self.conn, D1)["totals"]["kcal"], before, places=0)
+        e2 = core.add_estimate(self.conn, {"date": D1, "meal": "cena", "name": "Sidra", "unit_label": "~330 ml", "kcal": 150, "alcohol_g": 11.7}, "web")
+        f2 = core.entry_to_food(self.conn, e2["id"], "web")["food"]
+        self.assertAlmostEqual(f2["alcohol_pct"], 4.5, places=1)
+
+    def test_suplemento_en_dia_cerrado(self):
+        f = core.create_food(self.conn, {"name": "Creatina", "category": "Suplemento", "status": "etiqueta",
+                                         "portions": [{"label": "1 cacito", "amount": 5, "unit": "g", "kcal": 0, "protein_g": 0, "carbs_g": 0, "fat_g": 0, "quality": "etiqueta", "is_default": True}]}, "web")
+        self.add("Pollo asado", 100, "g")
+        core.update_day(self.conn, D1, {"neat_kcal": 150, "steps": 5000, "weight_kg": 80}, "web")
+        core.close_day(self.conn, D1, force=True)
+        pk = [u for u in f["units"] if u["key"].startswith("p:")][0]["key"]
+        e = core.add_entry(self.conn, {"date": D1, "meal": "otro", "food_id": f["id"], "unit_key": pk, "quantity": 1}, "web")
+        core.delete_entry(self.conn, e["id"])
+        with self.assertRaises(ClosedDayError):
+            self.add("Pollo asado", 50, "g")
+
+    def test_posponer_aviso(self):
+        from datetime import datetime
+        from salud import push as P
+        r = P.action(self.conn, "pasos:2026-11-09", "luego", datetime(2026, 11, 9, 20, 0))
+        self.assertEqual(r["pospuesto"], "21:00")
+        self.assertIn("pasos:2026-11-09", P._snoozes(self.conn))

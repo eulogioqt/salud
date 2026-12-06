@@ -272,7 +272,7 @@ def weight_effect(conn):
 
 # ------------------------------------------------------------------ todo junto (para la web y el agente) ---
 
-def summary(conn, t=None, desde=None, hasta=None):
+def summary(conn, t=None, desde=None, hasta=None, detalle=False):
     from .core import supplements_taken, shift
     t = t or _today()
     c = cfg(conn)
@@ -292,9 +292,9 @@ def summary(conn, t=None, desde=None, hasta=None):
         out["pildora"] = None
         if p:
             s = pill_state(p, t) or {}
-            taken = p["id"] in supplements_taken(conn, t)
             # tomadas en este blíster y olvidos en 90 días (días de toma sin apuntarla)
             tk = {r[0] for r in conn.execute("SELECT DISTINCT date FROM entries WHERE food_id=? AND deleted_at IS NULL AND date>=?", (p["id"], shift(t, -120)))}
+            taken = t in tk  # (la píldora puede estar oculta en Comida: por eso no se mira en la lista de suplementos)
             tom = olv = de = 0
             if s.get("inicio"):
                 for i in range(min(s["dia"], s["on"])):
@@ -311,7 +311,7 @@ def summary(conn, t=None, desde=None, hasta=None):
             out["pildora"] = {"id": p["id"], "nombre": p["name"], "hora": p.get("supp_time"), "aviso": bool(p.get("supp_notify", 1)),
                               "pauta": p.get("supp_cycle") or "28+0", "inicio": p.get("supp_cycle_start"), "estado": s, "tomada": taken,
                               "toca_hoy": bool(s) and not s.get("antes") and not s.get("descanso"), "tomadas_blister": tom, "de_blister": de,
-                              "olvidos_90": olv, "oculta": bool(p["hidden"])}
+                              "olvidos_90": olv, "oculta": bool(p["hidden"]), "tomadas": sorted(tk)}
         out["prediccion"] = None
     else:
         pr = predict(conn, t, dd)
@@ -321,6 +321,72 @@ def summary(conn, t=None, desde=None, hasta=None):
             if pr["fase"] == "fertil":
                 pr["fase"] = "lutea" if _d(t) > _d(pr["inicio_ultima"]) + timedelta(days=14) else "folicular"
         out["prediccion"] = pr
+    if detalle and desde and hasta:  # desde Evolución: lo del periodo (cada día) y la comparación con regla / sin regla
+        out["periodo"] = {"desde": desde, "hasta": hasta, "dias": period_days(conn, desde, hasta)}
+        out["comparacion"] = compare(conn, hasta)
+    return out
+
+
+def compare(conn, end=None, span=180):
+    """Días con regla (o sangrado, con la píldora) frente al resto, como en «Alcohol y descanso»: sueño de esa noche, pulso,
+    HRV, recuperación, pasos, lo comido y cuántos síntomas. «Resto» son los días a más de 3 días de cualquier sangrado (los de
+    alrededor no cuentan en ningún lado: ni son regla ni son un día cualquiera). Se mira en los últimos `span` días (180 por
+    defecto), porque en un mes solo hay unos 5 días de regla."""
+    from .core import shift, today as _t
+    from . import watch as W
+    t = min(end or _t(), _t())
+    a = shift(t, -(span - 1))
+    dd = days(conn, shift(a, -3), shift(t, 3))
+    bleed = {d for d, x in dd.items() if x.get("flow") in BLEED}
+    if not bleed:
+        return None
+    rec = {x["fecha"]: x["puntos"] for x in W.recovery_range(conn, span, t)["dias"]}
+    steps = {r[0]: r[1] for r in conn.execute("SELECT date, steps FROM days WHERE date>=? AND date<=? AND steps IS NOT NULL", (a, t))}
+    eaten = {r[0]: r[1] for r in conn.execute("SELECT e.date, SUM(e.kcal) FROM entries e JOIN days d ON d.date=e.date AND d.status='cerrado' "
+                                              "WHERE e.deleted_at IS NULL AND e.date>=? AND e.date<=? GROUP BY e.date", (a, t))}
+    rhr = {r[0]: r[1] for r in conn.execute("SELECT substr(start,1,10), AVG(value) FROM metric_samples WHERE kind='fc_reposo' AND start>=? AND start<=? GROUP BY 1",
+                                            (a, t + "T23:59:59"))}
+    rows_ = []
+    for i in range(span):
+        d = shift(a, i)
+        if d in bleed:
+            g = "con"
+        elif not any(shift(d, k) in bleed for k in range(-3, 4)):
+            g = "sin"
+        else:
+            continue
+        n = W.sleep_night(conn, d)  # la noche que acaba esa mañana
+        x = dd.get(d) or {}
+        rows_.append({"g": g, "dormido": n["dormido_min"] if n else None, "puntos": n["puntos"] if n else None,
+                      "fc": ((n or {}).get("fc") or {}).get("media"), "hrv": ((n or {}).get("hrv") or {}).get("media"), "rec": rec.get(d),
+                      "pasos": steps.get(d), "kcal": eaten.get(d), "fc_reposo": rhr.get(d), "sintomas": len(x.get("symptoms") or []) if x else None,
+                      "animo_bajo": (1 if x.get("mood") in ("irritable", "triste", "ansiosa") else 0) if x.get("mood") else None})
+
+    def grp(xs):
+        if not xs:
+            return None
+        av = lambda k, r=1: (lambda v: round(sum(v) / len(v), r) if v else None)([x[k] for x in xs if x[k] is not None])
+        return {"dias": len(xs), "dormido_min": av("dormido", 0), "puntos": av("puntos", 0), "fc": av("fc"), "hrv": av("hrv"),
+                "recuperacion": av("rec", 0), "pasos": av("pasos", -2), "kcal": av("kcal", -1), "fc_reposo": av("fc_reposo"),
+                "sintomas": av("sintomas"), "animo_bajo_pct": (lambda v: round(100 * sum(v) / len(v)) if v else None)([x["animo_bajo"] for x in xs if x["animo_bajo"] is not None])}
+    return {"desde": a, "hasta": t, "con": grp([x for x in rows_ if x["g"] == "con"]), "sin": grp([x for x in rows_ if x["g"] == "sin"])}
+
+
+def period_days(conn, a, b):
+    """Cada día del periodo (para «Días»): sangrado, síntomas, ánimo, nota y, con la píldora, si tocaba y si se tomó."""
+    from .core import shift, today as _t
+    c = cfg(conn)
+    dd = days(conn, a, b)
+    p = pill(conn, any_state=True) if c["ciclo_metodo"] == "pildora" else None
+    tk = {r[0] for r in conn.execute("SELECT DISTINCT date FROM entries WHERE food_id=? AND deleted_at IS NULL AND date>=? AND date<=?", (p["id"], a, b))} if p else set()
+    out, d, t = [], a, _t()
+    while d <= min(b, t):
+        x = dd.get(d) or {}
+        st = pill_state(p, d) if p else None
+        toca = bool(st) and not st.get("antes") and not st.get("descanso")
+        out.append({"fecha": d, "flow": x.get("flow"), "symptoms": x.get("symptoms") or [], "mood": x.get("mood"), "note": x.get("note"),
+                    "pildora": None if not p else ("tomada" if d in tk else "descanso" if st and st.get("descanso") else "olvido" if toca and d < t else "toca" if toca else None)})
+        d = shift(d, 1)
     return out
 
 

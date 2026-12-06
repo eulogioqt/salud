@@ -199,6 +199,18 @@ def _entry_upd(c, q, b, s, eid):
     return core.update_entry(c, int(eid), b, s)
 
 
+@route("POST", r"/api/entries/(\d+)/image")
+def _entry_img(c, q, b, s, eid):
+    """Foto de algo apuntado a mano (vacía = quitarla)."""
+    return T.set_entry_image(c, int(eid), data_url=b.get("data_url"), source=s)
+
+
+@route("POST", r"/api/entries/(\d+)/producto")
+def _entry_food(c, q, b, s, eid):
+    """Convertir algo apuntado a mano en un producto (y dejarlo unido a él)."""
+    return core.entry_to_food(c, int(eid), s)
+
+
 @route("DELETE", r"/api/entries/(\d+)")
 def _entry_del(c, q, b, s, eid):
     return core.delete_entry(c, int(eid), s)
@@ -634,7 +646,7 @@ def _alcohol(c, q, b, s):
 @route("GET", r"/api/ciclo")
 def _ciclo(c, q, b, s):
     from . import ciclo as CY
-    return CY.summary(c, q.get("date") or None, q.get("desde") or None, q.get("hasta") or None)
+    return CY.summary(c, q.get("date") or None, q.get("desde") or None, q.get("hasta") or None, detalle=bool(q.get("desde") and q.get("hasta")))
 
 
 @route("PUT", r"/api/ciclo/ajustes")
@@ -696,6 +708,17 @@ def _push_sub(c, q, b, s):
 def _push_unsub(c, q, b, s):
     from . import push as P
     return P.unsubscribe(c, b.get("endpoint") or "")
+
+
+@route("POST", r"/api/push/accion")
+def _push_action(c, q, b, s):
+    """Un botón de un aviso: «luego» (recordar más tarde) o «tomado» (apuntar el suplemento)."""
+    from . import push as P
+    from .db import now_local
+    try:
+        return P.action(c, b.get("key"), b.get("accion"), now_local(), int(b.get("minutos") or 60))
+    except ValueError as e:
+        raise ValidationError(str(e))
 
 
 @route("POST", r"/api/push/test")

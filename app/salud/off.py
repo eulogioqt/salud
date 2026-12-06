@@ -139,7 +139,8 @@ def lookup(q, timeout=10):
     unit = "ml" if (p.get("nutrition_data_per") or "").endswith("ml") or re.search(r"\d\s*(ml|cl|l)\b", (p.get("quantity") or "").lower()) or drink else "g"
     serving = _serving(p, unit)
     name = (p.get("product_name_es") or p.get("product_name") or p.get("generic_name_es") or "").strip()
-    brand = (p.get("brands") or "").split(",")[0].strip() or None
+    brand = tidy_brand((p.get("brands") or "").split(",")[0].strip()) or None
+    name = tidy_name(name, brand)
     complete = all(v is not None for v in per100.values())
     if serving:
         k = serving["amount"] / 100
@@ -149,3 +150,47 @@ def lookup(q, timeout=10):
             "unit": unit, "per100": per100, "complete": complete, "serving": serving,
             "image_url": p.get("image_front_url") or p.get("image_url") or None,
             "url": "https://world.openfoodfacts.org/product/%s" % code}
+
+
+# ---- nombres y marcas como los escribiría una persona («Tortillas de trigo» · «Hacendado»), no como vienen en Open Food Facts
+_BRAND_FIX = {"mercadona": "Mercadona", "hacendado": "Hacendado", "coca-cola services sa/nv": "Coca-Cola", "coca cola": "Coca-Cola",
+              "pepsico nederland b.v.": "PepsiCo", "dia": "Dia", "lidl": "Lidl", "carrefour": "Carrefour", "eroski": "Eroski"}
+_SMALL = {"de", "del", "la", "las", "el", "los", "y", "con", "sin", "a", "al", "en", "para", "por", "e", "o"}
+
+
+def tidy_brand(b):
+    """«MERCADONA» → «Mercadona», «COCA-COLA SERVICES SA/NV» → «Coca-Cola»; sin forma de empresa."""
+    if not b:
+        return None
+    from .core import brand_short
+    k = b.strip().lower()
+    if k in _BRAND_FIX:
+        return _BRAND_FIX[k]
+    return brand_short(b) or None
+
+
+def tidy_name(name, brand=None):
+    """Nombre normal: sin la marca entre paréntesis, sin «6 »/«500 g» del envase y con mayúscula solo al principio
+    (salvo las palabras de la marca y las siglas). «6 Maxi Tortillas Trigo» → «Maxi tortillas trigo»."""
+    if not name:
+        return name
+    n = re.sub(r"\s+", " ", name).strip()
+    bw = {w.lower() for w in re.findall(r"[\w-]+", brand or "") if len(w) >= 3}
+    if brand:
+        n = re.sub(r"\s*\(\s*%s\s*\)\s*$" % re.escape(brand), "", n, flags=re.I).strip()
+    n = re.sub(r"\s*\b\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|cl|l|ud|uds)\b\.?\s*$", "", n, flags=re.I).strip()  # «… 500 g» al final
+    n = re.sub(r"^\d{1,2}\s+(?=[A-ZÁÉÍÓÚÑ])", "", n)  # «6 Maxi…», «9 Claras…»
+    words = n.split(" ")
+    caps = sum(1 for w in words if w[:1].isupper())
+    if n.isupper() or (len(words) >= 2 and caps >= len(words) - 1 and caps >= 2):
+        out = []
+        for i, w in enumerate(words):
+            lw = w.lower()
+            if lw in bw or (w.isupper() and 2 <= len(w) <= 4 and not n.isupper()):  # la marca y las siglas, tal cual
+                out.append(w if not w.isupper() or len(w) <= 4 else w.capitalize())
+            elif i == 0:
+                out.append(lw[:1].upper() + lw[1:])
+            else:
+                out.append(lw)
+        n = " ".join(out)
+    return n[:1].upper() + n[1:] if n else n

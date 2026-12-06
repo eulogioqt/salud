@@ -390,6 +390,13 @@ MIGRATIONS = [
     ALTER TABLE entries ADD COLUMN alcohol_g REAL;
     CREATE TABLE cycle_days(date TEXT PRIMARY KEY, flow TEXT, symptoms TEXT, mood TEXT, sex TEXT, test TEXT, note TEXT, updated_at TEXT);
     """,
+    # v26 — foto en lo apuntado a mano, el código de barras anterior de un producto (por si se quiere recuperar)
+    # y el día a día que se sugirió al cerrar cada día (para ver luego qué se sugirió y qué se eligió)
+    """
+    ALTER TABLE entries ADD COLUMN image TEXT;
+    ALTER TABLE foods ADD COLUMN old_code TEXT;
+    ALTER TABLE days ADD COLUMN neat_hint TEXT;
+    """,
 ]
 
 

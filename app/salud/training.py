@@ -655,10 +655,8 @@ def check_svg(raw):
         raise ValidationError("El SVG solo puede llevar formas y degradados (sin scripts, imágenes, estilos ni enlaces)")
 
 
-def set_food_image(conn, food_id, data_url=None, file_path=None, source="web"):
-    f = get_food(conn, food_id)
-    pdir = photo_dir(conn)
-    os.makedirs(pdir, exist_ok=True)
+def _image_bytes(data_url=None, file_path=None):
+    """(bytes, extensión) de una imagen en data URL o en un archivo; valida formato y tamaño."""
     if data_url:
         m = re.match(r"^data:image/(jpeg|jpg|png|webp|svg\+xml);base64,(.+)$", data_url, re.S)
         if not m:
@@ -680,12 +678,42 @@ def set_food_image(conn, food_id, data_url=None, file_path=None, source="web"):
         raise ValidationError("Imagen demasiado grande (máx. 3 MB)")
     if ext == "svg":
         check_svg(raw)
-    name = "food_%d_%s.%s" % (f["id"], now_local().strftime("%Y%m%d%H%M%S"), ext)
+    return raw, ext
+
+
+def _write_photo(conn, prefix, raw, ext):
+    pdir = photo_dir(conn)
+    os.makedirs(pdir, exist_ok=True)
+    name = "%s_%s.%s" % (prefix, now_local().strftime("%Y%m%d%H%M%S"), ext)
     with open(os.path.join(pdir, name), "wb") as fh:
         fh.write(raw)
+    return name
+
+
+def set_food_image(conn, food_id, data_url=None, file_path=None, source="web"):
+    f = get_food(conn, food_id)
+    raw, ext = _image_bytes(data_url, file_path)
+    name = _write_photo(conn, "food_%d" % f["id"], raw, ext)
     with tx(conn, "set_food_image", source, ref=food_id, payload={"file": name, "previous": f["image"]}):
         conn.execute("UPDATE foods SET image=?, image_source=?, updated_at=? WHERE id=?",
                      ("fotos/" + name, "ilustración" if ext == "svg" and source != "web" else None, ts(), food_id))
+    return {"ok": True, "image": "fotos/" + name}
+
+
+def set_entry_image(conn, eid, data_url=None, source="web"):
+    """Foto de algo apuntado a mano (sin producto): el plato del bar, la bebida… Se puede poner también en un día cerrado
+    (no cambia nada de lo que cuenta)."""
+    e = core.get_entry(conn, eid)
+    if e["kind"] != "estimacion":
+        raise ValidationError("La foto de un producto se pone en el producto")
+    if not data_url:
+        with tx(conn, "clear_entry_image", source, e["date"], ref=eid, payload={"previous": e.get("image")}):
+            conn.execute("UPDATE entries SET image=NULL, updated_at=? WHERE id=?", (ts(), eid))
+        return {"ok": True, "image": None}
+    raw, ext = _image_bytes(data_url)
+    name = _write_photo(conn, "entry_%d" % eid, raw, ext)
+    with tx(conn, "set_entry_image", source, e["date"], ref=eid, payload={"file": name, "previous": e.get("image")}):
+        conn.execute("UPDATE entries SET image=?, updated_at=? WHERE id=?", ("fotos/" + name, ts(), eid))
     return {"ok": True, "image": "fotos/" + name}
 
 

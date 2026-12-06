@@ -535,28 +535,176 @@ def sleep_goal_hint(conn):
 
 # ----------------------------------------------------------------- día a día con el reloj ---
 
-def neat_hint(conn, d, en):
-    """Día a día recomendado: las kcal activas del reloj de ese día menos lo que ya contamos aparte (pasos y entrenos),
-    pasado al nivel más cercano. None si no hay kcal activas del reloj del día entero."""
-    r = conn.execute("SELECT SUM(value) FROM metric_samples WHERE kind='kcal_activas' AND substr(start,1,10)=?", (d,)).fetchone()[0]
-    if r is None:
+# ------------------------------------------------------------------ día a día (NEAT sin pasos) con el reloj ---
+#
+# Por qué así (resumen; detalle en docs/NEAT.md):
+# - Las kcal de un reloj de muñeca fallan mucho en valor absoluto (revisiones: error medio > 30 % en todas las marcas) y cada
+#   marca se equivoca a su manera (a Eulogio el suyo le da de más, a Raquel el suyo de menos). Los PASOS sí son fiables.
+# - Pero el error de un mismo reloj es bastante constante de un día a otro: sirve para saber si HOY te has movido más o menos
+#   que en tus días normales, no para saber cuántas kcal fueron. Así que se usa en relativo, frente a ti mismo:
+#     1) kcal activas del reloj de cada día, sin los entrenos (fuente elegida por coherencia con los pasos);
+#     2) con tus días anteriores, cuánto «da» tu reloj por paso: activas ≈ a + b·pasos (ajuste robusto);
+#     3) lo que HOY se sale de eso (residuo) es movimiento que no son pasos: de pie, cargar, bailar, tareas…;
+#     4) se pasa a NUESTRA escala con la relación entre nuestras kcal por paso y las del reloj (así se anula su sesgo);
+#     5) sugerencia = tu día a día habitual (lo que has elegido o aceptado en tus días cerrados) + ese residuo, encogido
+#        hacia lo habitual según lo fiable que sea (cuántos días hay y si el dato de hoy es raro).
+# - El nivel absoluto lo pone la calibración con el peso (que escala los niveles): el reloj solo mueve cada día arriba o
+#   abajo. Nada cuenta dos veces: los pasos y los entrenos se quitan antes, en las unidades del propio reloj.
+
+NEAT_TOP = 1.5   # la sugerencia como mucho 1,5 veces el nivel más alto («Muy activo»); más es casi seguro un fallo del dato
+
+
+def _active_sources(conn, d, prof=None):
+    """Las kcal activas del reloj de un día por cada fuente que haya, SIN los entrenos:
+    - «registros»: registros de kcal activas con su app (o los de Zepp, que los guarda como «totales» pero son los de actividad:
+      su ritmo está por debajo del metabolismo basal, así que no pueden ser totales); los que caen en un entreno se quitan;
+    - «agregado»: el total del día que calcula Health Connect (suma todas las apps; sin origen), menos los entrenos.
+    {fuente: kcal}."""
+    prof = prof or _profile(conn, d)
+    rest_min = (prof["bmr"] or 1700) / 1440
+    a, b = d + "T00:00:00", _shift_iso(d, 1) + "T00:00:00"
+    wks = []
+    for r in conn.execute("SELECT date, start_time, duration_min FROM workouts WHERE date=? AND deleted_at IS NULL AND start_time IS NOT NULL", (d,)):
+        w0 = datetime.fromisoformat("%sT%s:00" % (r["date"], r["start_time"][:5]))
+        wks.append((w0, w0 + timedelta(minutes=r["duration_min"] or 60)))
+    wks += [(_dt(r["start"]), _dt(r["end"])) for r in conn.execute("SELECT start, end FROM hc_sessions WHERE substr(start,1,10)=? AND end IS NOT NULL", (d,))]
+    in_wk = lambda s0, e0: any(_mins(max(s0, x), min(e0, y)) >= 0.5 * max(1, _mins(s0, e0)) for x, y in wks)
+    out = {}
+    reg = 0.0; n = 0
+    for r in conn.execute("SELECT kind, start, end, value, origin FROM metric_samples WHERE kind IN ('kcal_activas','kcal_totales') AND start>=? AND start<? AND end IS NOT NULL",
+                          (a, b)):
+        if (r["origin"] or "") in HEVY or r["value"] is None:
+            continue
+        s0, e0 = _dt(r["start"]), _dt(r["end"])
+        mins = max(1.0, _mins(s0, e0))
+        if r["kind"] == "kcal_activas" and not r["origin"] and mins >= 23 * 60:
+            continue  # el agregado del día: aparte
+        if r["kind"] == "kcal_totales" and r["value"] / mins >= rest_min * 0.9:
+            continue  # de verdad totales (con el metabolismo): no son de actividad
+        if in_wk(s0, e0):
+            continue
+        reg += r["value"]; n += 1
+    if n:
+        out["registros"] = round(reg, 1)
+    ag = conn.execute("SELECT SUM(value) FROM metric_samples WHERE kind='kcal_activas' AND origin IS NULL AND substr(start,1,10)=? AND "
+                      "(julianday(end)-julianday(start))>=0.95", (d,)).fetchone()[0]
+    if ag is not None:
+        ex = 0.0
+        for w in rows(conn.execute("SELECT id FROM workouts WHERE date=? AND deleted_at IS NULL AND start_time IS NOT NULL", (d,))):
+            k = ((workout_hr(conn, w["id"]) or {}).get("kcal") or {})
+            ex += (k.get("reloj") or {}).get("netas") or k.get("agente") or k.get("pulso") or 0
+        out["agregado"] = round(max(0.0, ag - ex), 1)
+    return out
+
+
+def _robust_line(xs, ys):
+    """Recta robusta y = a + b·x (Theil–Sen: mediana de las pendientes; aguanta días raros) y la dispersión de los
+    residuos (MAD × 1,4826, como una desviación típica que no se deja arrastrar por los raros)."""
+    n = len(xs)
+    sl = sorted((ys[j] - ys[i]) / (xs[j] - xs[i]) for i in range(n) for j in range(i + 1, n) if abs(xs[j] - xs[i]) >= 300)
+    if len(sl) < 5:
         return None
-    from .core import NEAT_LEVELS
-    # De las kcal activas del reloj se quita lo que ya contamos aparte: los pasos y los entrenos (de estos, lo que dice el propio reloj
-    # si lo midió él, para no restar una cosa medida de una forma a otra medida de otra)
-    ex = 0.0
-    for w in rows(conn.execute("SELECT id FROM workouts WHERE date=? AND deleted_at IS NULL AND start_time IS NOT NULL", (d,))):
-        x = workout_hr(conn, w["id"]) or {}
-        k = (x.get("kcal") or {})
-        ex += (k.get("reloj") or {}).get("netas") or k.get("agente") or 0
-    if not ex:
-        ex = en.get("exercise_kcal_raw") or 0
-    # Nunca negativo (si el reloj marca menos de lo que ya contamos, el día a día es 0) y como mucho el nivel más alto
-    rest_ = min(600.0, max(0.0, r - (en.get("steps_kcal_raw") or 0) - ex))
+    b = sl[len(sl) // 2]
+    ints = sorted(y - b * x for x, y in zip(xs, ys))
+    a = ints[n // 2]
+    res = sorted(abs(y - a - b * x) for x, y in zip(xs, ys))
+    mad = res[n // 2] * 1.4826
+    my, mx = sum(ys) / n, sum(xs) / n
+    sxy = sum((x - mx) * (y - my) for x, y in zip(xs, ys)); sxx = sum((x - mx) ** 2 for x in xs); syy = sum((y - my) ** 2 for y in ys)
+    r = sxy / (sxx * syy) ** 0.5 if sxx and syy else 0.0
+    return {"a": a, "b": b, "sd": max(mad, 15.0), "r": r, "n": n}
+
+
+def neat_history(conn, d, days=42):
+    """Días anteriores para comparar: pasos y kcal activas del reloj (por fuente), sin los días con entreno (las kcal del
+    entreno se reparten distinto según la app y ensucian la relación con los pasos) ni los de cama."""
+    from .core import shift
+    prof = _profile(conn, d)
+    out = []
+    for i in range(1, days + 1):
+        x = shift(d, -i)
+        r = conn.execute("SELECT steps, neat_kcal, status FROM days WHERE date=?", (x,)).fetchone()
+        if not r or not r["steps"]:
+            continue
+        if conn.execute("SELECT 1 FROM workouts WHERE date=? AND deleted_at IS NULL UNION SELECT 1 FROM hc_sessions WHERE substr(start,1,10)=?", (x, x)).fetchone():
+            continue
+        if r["neat_kcal"] is not None and r["neat_kcal"] < 1:
+            continue  # en cama o enfermo
+        src = _active_sources(conn, x, prof)
+        if src:
+            out.append({"fecha": x, "pasos": r["steps"], "src": src, "neat": r["neat_kcal"], "cerrado": r["status"] == "cerrado"})
+    return out
+
+
+def neat_hint(conn, d, en):
+    """Día a día sugerido con el reloj (ver arriba). None si no hay kcal activas del reloj ese día."""
+    from .core import NEAT_LEVELS, get_setting
+    src_today = _active_sources(conn, d)
+    if not src_today:
+        return None
     f = en.get("neat_factor") or 1
-    lvl = min(NEAT_LEVELS, key=lambda x: abs(x[2] * f - rest_))
-    return {"nivel": lvl[0], "nombre": lvl[1], "kcal": int(round(rest_)), "reloj_activas": round(r), "pasos": round(en.get("steps_kcal_raw") or 0),
-            "entrenos": round(ex), "resto": round(rest_)}
+    lv = [(k, l, v * f) for k, l, v in NEAT_LEVELS]
+    top = lv[-1][2]
+    steps = en.get("steps") or 0
+    if not steps:
+        r = conn.execute("SELECT steps FROM days WHERE date=?", (d,)).fetchone()
+        steps = (r and r["steps"]) or 0
+    steps_k = en.get("steps_kcal_raw") or 0
+    k_step = steps_k / steps if steps else None  # nuestras kcal por paso hoy (dependen del peso y la zancada)
+    hist = neat_history(conn, d)
+    # Lo habitual: la mediana de lo que has elegido o aceptado en tus días cerrados (los últimos 28 con dato); si aún no hay, «Normal»
+    chosen = sorted(x["neat"] for x in hist if x["cerrado"] and x["neat"] is not None)[-28:] or \
+        sorted(r[0] for r in conn.execute("SELECT neat_kcal FROM days WHERE status='cerrado' AND neat_kcal IS NOT NULL AND date<? ORDER BY date DESC LIMIT 28", (d,)))
+    base = chosen[len(chosen) // 2] if chosen else 150 * f
+    # Fuente: la que más se parece a los pasos en tus días (un reloj que mide bien sube y baja con lo que andas); si empatan,
+    # los registros con su app antes que el total sin origen
+    pref = (get_setting(conn, "neat_fuente") or "auto").strip()
+    fits = {}
+    for k in ("registros", "agregado"):
+        pts = [(x["pasos"], x["src"][k]) for x in hist if k in x["src"]]
+        if len(pts) >= 8:
+            fit = _robust_line([p[0] for p in pts], [p[1] for p in pts])
+            if fit and fit["b"] > 0:
+                fits[k] = fit
+    cands = [k for k in src_today if k in fits] or list(src_today)
+    if pref in src_today:
+        fuente = pref
+    else:
+        fuente = max(cands, key=lambda k: ((fits.get(k) or {}).get("r", -1), k == "registros"))
+    act = src_today[fuente]
+    fit = fits.get(fuente)
+    out = {"fuente": fuente, "fuentes": src_today, "reloj_activas": round(act), "pasos": round(steps_k), "base": round(base),
+           "factor": round(f, 2), "dias": (fit or {}).get("n", 0), "entrenos": 0}
+    if fit and k_step:
+        # Lo que el reloj «da» por tus pasos de hoy y lo que se sale de lo normal, en sus unidades y luego en las nuestras
+        exp = fit["a"] + fit["b"] * steps
+        res = act - exp
+        z = res / fit["sd"]
+        scale = max(0.33, min(3.0, k_step / fit["b"]))
+        # cuánto fiarse: con más días y mejor relación con los pasos, más; un dato muy raro (z > 3) casi no mueve
+        w = fit["n"] / (fit["n"] + 10) * (0.5 + 0.5 * max(0.0, min(1.0, fit["r"])))
+        # Un día de fiesta (bailar, horas de pie) puede salirse mucho de verdad; otro día, salirse tanto suele ser un fallo del dato
+        party = bool((conn.execute("SELECT party FROM days WHERE date=?", (d,)).fetchone() or [0])[0])
+        lim = (4.0 if party else 3.0) * fit["sd"]
+        if abs(z) > 3 and not party:
+            w *= 0.5
+        adj = w * max(-lim, min(lim, res)) * scale
+        kcal = base + adj
+        conf = "alta" if fit["n"] >= 21 and fit["r"] >= 0.5 and abs(z) <= 2 else "media" if fit["n"] >= 10 and abs(z) <= 3 else "baja"
+        out.update({"metodo": "relativo", "esperado_reloj": round(exp), "residuo_reloj": round(res), "z": round(z, 1), "escala": round(scale, 2),
+                    "peso": round(w, 2), "ajuste": round(adj), "r_pasos": round(fit["r"], 2), "confianza": conf,
+                    "raro": abs(z) > 3 and not party, "fiesta": party})
+    else:
+        # Aún no hay días para comparar (hacen falta unos 8 sin entreno): lo de antes, pero con prudencia — lo que queda del
+        # reloj tras quitar NUESTRAS kcal de pasos, a medias con lo habitual (las dos escalas no son la misma)
+        raw = max(0.0, act - steps_k)
+        kcal = 0.5 * base + 0.5 * min(raw, top * NEAT_TOP)
+        out.update({"metodo": "inicial", "resto_bruto": round(raw), "confianza": "baja", "raro": raw > top * NEAT_TOP})
+    kcal = max(0.0, min(top * NEAT_TOP, kcal))
+    kcal = round(kcal / 10) * 10
+    near = min(lv, key=lambda x: abs(x[2] - kcal))
+    out.update({"kcal": int(kcal), "nivel": near[0], "nombre": near[1], "resto": int(kcal)})
+    return out
 
 
 def sleep_range(conn, days=30, end=None):

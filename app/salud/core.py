@@ -55,6 +55,7 @@ DEFAULT_SETTINGS = {
     "cal_ejercicio_factor": ("1", "Multiplica las kcal de los entrenos"),
     "cal_auto": ("1", "1 = la calibración se ajusta sola cada semana con tus datos"),
     "fc_max": ("", "FC máxima (lpm) para las zonas; vacía = 220 − edad, como Zepp"),
+    "neat_fuente": ("auto", "De dónde salen las kcal activas del reloj para el día a día: auto, registros (los de la app del reloj) o agregado (el total de Health Connect)"),
 }
 CAL_DEFAULTS = {"cal_ajuste_kcal": "0", "cal_pasos_factor": "1", "cal_ejercicio_factor": "1", "cal_auto": "1",
                 "neat_base_kcal": "150", "kcal_por_kg_km": "0.5", "factor_zancada": "0.415", "tef_pct": "0.10"}
@@ -259,16 +260,9 @@ _STORE_BRANDS = {"hacendado": "mercadona", "deliplus": "mercadona", "bosque verd
 
 
 def display_name(name, brand):
-    """Cómo se ve un producto en las listas: «Cerveza (Cruzcampo)». Si el nombre ya lleva la marca, tal cual."""
-    b = brand_short(brand)
-    if not b or not name:
-        return name
-    n = _norm(name)
-    if _STORE_BRANDS.get(_norm(b)) and _STORE_BRANDS[_norm(b)] in n:
-        return name
-    if any(w in n for w in re.findall(r"\w+", _norm(b)) if len(w) >= 3):
-        return name
-    return "%s (%s)" % (name, b)
+    """Cómo se ve un producto: su nombre, tal cual («Mousse proteico»). La marca va aparte (debajo, en pequeño), no pegada
+    entre paréntesis: así lo apuntado se lee como en cualquier app («Mousse proteico», no «Mousse proteico (Mercadona)»)."""
+    return name
 
 
 def _num(v, name, lo=None, hi=None, allow_none=True):
@@ -335,6 +329,10 @@ def update_settings(conn, data, source="web"):
                 v = ""
             elif k == "fc_max":
                 _num(v, "FC máxima", 120, 230, allow_none=False)
+            elif k == "neat_fuente":
+                v = str(v or "auto").strip()
+                if v not in ("auto", "registros", "agregado"):
+                    raise ValidationError("neat_fuente: auto, registros o agregado")
             elif k == "cal_ajuste_kcal":
                 _num(v, k, -1000, 1000, allow_none=False)
             elif k in ("cal_pasos_factor", "cal_ejercicio_factor"):
@@ -592,6 +590,7 @@ def set_target(conn, data, source="web"):
 def food_summary(conn, f, with_options=True):
     out = dict(f)
     out["display"] = display_name(f["name"], f.get("brand"))
+    out["brand_label"] = brand_short(f.get("brand")) or None  # «MERCADONA» → «Mercadona», sin «S.A.»
     if with_options:
         try:
             opts = N.unit_options(conn, f)
@@ -670,7 +669,7 @@ def _portion_values(p):
             q, p.get("source_type"), p.get("note"), 1 if p.get("is_default") else 0)
 
 
-FOOD_FIELDS = ("name", "category", "brand", "status", "source", "notes", "favorite", "hidden", "image", "image_source", "reviewed", "default_unit")
+FOOD_FIELDS = ("name", "category", "brand", "status", "source", "notes", "favorite", "hidden", "image", "image_source", "reviewed", "default_unit", "old_code")
 
 
 def create_food(conn, data, source="web"):
@@ -1090,7 +1089,8 @@ def add_entry(conn, data, source="web"):
     q = _num(data.get("quantity"), "cantidad", 0.0001, 100000, allow_none=False)
     fid = int(data["food_id"])
     with tx(conn, "add_entry", source, d, payload=data):
-        ensure_open(conn, d)
+        if not _dose_only(conn, fid, data["unit_key"], q):
+            ensure_open(conn, d)
         _ensure_day(conn, d)
         eid = _insert_food_entry(conn, d, meal, fid, data["unit_key"], q, time, data.get("note"))
         if data.get("qty_est"):
@@ -1128,8 +1128,15 @@ def add_estimate(conn, data, source="web"):
             (d, meal, _time(data.get("time")), _next_sort(conn, d, meal), name, (data.get("unit_label") or "").strip() or "ración estimada",
              kcal, p, c, f, json.dumps(nu["missing"]), kmin, kmax, qual, data.get("note"),
              json.dumps({"tipo": "estimacion", "descripcion": name, "nota": data.get("note"), "fuente": data.get("source")}, ensure_ascii=False),
-             ts(), ts(), _num(data.get("alcohol_g"), "gramos de alcohol", 0, 1000)))
+             ts(), ts(), _alc_in(data, name)))
     return entry_out(get_entry(conn, cur.lastrowid))
+
+
+def _alc_in(data, name):
+    """Gramos de alcohol de lo apuntado a mano: los que vienen; si no vienen, los que se deducen de la bebida."""
+    if data.get("alcohol_g") not in (None, ""):
+        return _num(data["alcohol_g"], "gramos de alcohol", 0, 1000)
+    return guess_alcohol(name, data.get("unit_label"), data.get("note"))
 
 
 def update_entry(conn, eid, data, source="web"):
@@ -1176,17 +1183,132 @@ def update_entry(conn, eid, data, source="web"):
                 sets.append("unit_label=?"); args.append((data["unit_label"] or "").strip() or "ración estimada")
 
             sets.append("missing=?"); args.append(json.dumps(N.nutr(**vals)["missing"]))
-        if "alcohol_g" in data:  # gramos de alcohol puro (lo apuntado a mano: lo estima el agente)
-            sets.append("alcohol_g=?"); args.append(_num(data["alcohol_g"], "gramos de alcohol", 0, 1000) if data["alcohol_g"] not in (None, "") else None)
+        if "alcohol_g" in data:  # gramos de alcohol puro (lo apuntado a mano: lo estima el agente; vacío = se deduce de la bebida)
+            if data["alcohol_g"] not in (None, ""):
+                ag = _num(data["alcohol_g"], "gramos de alcohol", 0, 1000)
+            elif e["kind"] == "estimacion":
+                ag = guess_alcohol(data.get("name") or e["name"], data.get("unit_label", e.get("unit_label")), data.get("note", e.get("note")))
+            else:
+                ag = None
+            sets.append("alcohol_g=?"); args.append(ag)
         if sets:
             conn.execute("UPDATE entries SET %s, updated_at=? WHERE id=?" % ", ".join(sets), args + [ts(), eid])
     return entry_out(get_entry(conn, eid))
 
 
+# ---- alcohol de lo apuntado a mano cuando no viene: se deduce del nombre, la cantidad y los detalles («Heineken», «pinta de sidra», «4,5 %», «250 ml»)
+_ALC_DRINKS = [  # (patrón, % vol típico, ml de lo que se suele servir)
+    (r"\bca[ñn]as?\b", 5.0, 200), (r"\bpintas?\b.*\bsidra|sidra.*\bpintas?\b", 4.5, 568), (r"\bsidra", 4.5, 330),
+    (r"\bpintas?\b", 5.0, 568), (r"\bjarras?\b.*cerveza|cerveza.*\bjarras?\b", 5.0, 500), (r"\btercio", 5.0, 330), (r"\bquinto|botell[ií]n", 5.0, 200),
+    (r"tinto de verano", 4.0, 300), (r"\bcopa.*\bvino|vino.*\bcopa|\bvino\b|\btinto\b|\bverdejo|\bribera|\brioja|\bcava\b|champ[aá]n|\bsangr[ií]a", 12.5, 150),
+    (r"\bcubatas?\b|cubalitro|\bcopas?\b|\bgin[- ]?tonic|ron con|whisky|w[hi]isky|vodka|\bron\b|\bginebra|\bgin\b|tequila|jagger|j[aä]ger|licor|baileys", 37.5, 60),
+    (r"chupitos?|\bshots?\b", 30.0, 30), (r"vermut|vermouth", 15.0, 100), (r"kopparberg|rekorderlig|somersby|hard seltzer|seltzer", 4.5, 330),
+    (r"cervezas?|\bheineken|cruzcampo|mahou|estrella|alhambra|amstel|san miguel|victoria|corona|guinness|\bipa\b|lager", 5.0, 330),
+]
+_ALC_NONE = re.compile(r"sin alcohol|0[,.]0\s*%|\b0\s*%|tostada 0|zero alcohol", re.I)
+
+
+def guess_alcohol(name, unit_label=None, note=None):
+    """Gramos de alcohol puro de una bebida apuntada a mano, deducidos de su nombre, cantidad y detalles. None si no parece
+    una bebida con alcohol. Sirve de red cuando el agente no los pone: el % vol y los ml si se dicen; si no, lo típico."""
+    txt = " ".join(x for x in (name, unit_label, note) if x)
+    low = _norm(txt)
+    if not low or _ALC_NONE.search(txt):
+        return None
+    hit = next(((pct, ml) for rx, pct, ml in _ALC_DRINKS if re.search(rx, low)), None)
+    m_pct = re.search(r"(\d{1,2}(?:[.,]\d)?)\s*%(?:\s*vol)?", txt)
+    if not hit and not (m_pct and re.search(r"vol|alcohol|cerveza|vino|sidra|licor", low)):
+        return None
+    pct = float(m_pct.group(1).replace(",", ".")) if m_pct else hit[0]
+    if not 0 < pct <= 80:
+        return None
+    ml = None
+    m_ml = re.search(r"(\d+(?:[.,]\d+)?)\s*(ml|cl|l)\b", txt, re.I)
+    if m_ml:
+        ml = float(m_ml.group(1).replace(",", ".")) * {"ml": 1, "cl": 10, "l": 1000}[m_ml.group(2).lower()]
+    else:
+        ml = hit[1] if hit else 330
+        lab = _norm(unit_label or "") + " " + low
+        n = re.search(r"(\d+(?:[.,]\d+)?)\s*(?:x\s*)?(?:ca[ñn]as?|pintas?|cubatas?|copas?|vasos?|botell|latas?|tercios?|chupitos?|unidades|raciones|jarras?|shots?)", lab)
+        k = float(n.group(1).replace(",", ".")) if n else (0.5 if re.search(r"\bmedia\b|\bmedio\b", lab) else 1)
+        if re.search(r"\blata\b", lab) and not re.search(r"cerveza|lata de 33", lab) and ml == 330 and re.search(r"500|grande", lab):
+            ml = 500
+        if re.search(r"cubalitro", lab):
+            ml, k = 100, k  # un cubalitro lleva ~100 ml de alcohol de 37,5 %
+        ml *= k
+    if not 0 < ml <= 5000:
+        return None
+    return round(ml * pct / 100 * 0.789, 1)
+
+
+def entry_to_food(conn, eid, source="web"):
+    """Convierte algo apuntado a mano en un producto de tu biblioteca (con sus valores, la foto y el alcohol) y deja lo
+    apuntado unido a él, con la misma cantidad: así la próxima vez lo buscas y lo añades. Las kcal del día no cambian, por
+    eso también vale en un día cerrado."""
+    e = get_entry(conn, eid)
+    if e["kind"] != "estimacion" or e["deleted_at"]:
+        raise ValidationError("Solo se convierte lo apuntado a mano")
+    qual = "etiqueta" if e["quality"] == "etiqueta" else "estimacion"
+    lab = (e.get("unit_label") or "").strip()
+    vals = {k: e[k] for k in ("kcal", "protein_g", "carbs_g", "fat_g")}
+    m = re.match(r"^~?\s*(\d+(?:[.,]\d+)?)\s*(g|ml)$", lab)
+    if m:  # por peso o volumen: la base por 100 y la cantidad en gramos/ml
+        qty, unit = float(m.group(1).replace(",", ".")), m.group(2)
+        per = {k: (None if v is None else round(v * 100 / qty, 2)) for k, v in vals.items()}
+        portions = [dict(label="100 %s" % unit, amount=100, unit=unit, quality=qual, is_default=1, **per)]
+        uk_kind, uk_qty = unit, qty
+    else:  # por raciones o unidades («1 ración», «media lata», «2 cubalitros»): una medida con lo de una
+        n = re.match(r"^(\d+(?:[.,]\d+)?)\s*(.*)$", lab)
+        if lab in ("", "ración estimada"):
+            k, what = 1.0, "1 ración"
+        elif re.match(r"^(media|medio)\b", lab):
+            k, what = 0.5, "1 " + re.sub(r"^(media|medio)\s+", "", lab)
+        elif n:
+            k = float(n.group(1).replace(",", "."))
+            w = n.group(2).strip() or "unidad"
+            sing = {"raciones": "ración", "unidades": "unidad"}.get(w, re.sub(r"(?<=[aeiouáéó])s$", "", w) if k != 1 else w)
+            what = "1 " + sing
+        else:
+            k, what = 1.0, lab
+        k = k if k > 0 else 1.0
+        per = {kk: (None if v is None else round(v / k, 2)) for kk, v in vals.items()}
+        portions = [dict(label=what, quality=qual, is_default=1, by_unit=True, **per)]
+        uk_kind, uk_qty = None, k
+    alc_pct = None
+    if e.get("alcohol_g") and uk_kind == "ml":
+        alc_pct = round(e["alcohol_g"] / 0.789 / uk_qty * 100, 1)
+    f = create_food(conn, {"name": e["name"], "status": qual, "source": "Etiqueta" if qual == "etiqueta" else "Estimación",
+                           "portions": portions, "alcohol_pct": alc_pct, "image": e.get("image"), "allow_dup": True}, source)
+    fid = f["id"]
+    with tx(conn, "entry_to_food", source, e["date"], ref=eid, payload={"food_id": fid}):
+        uk = uk_kind or "p:%d" % conn.execute("SELECT id FROM portions WHERE food_id=? AND deleted=0 ORDER BY sort LIMIT 1", (fid,)).fetchone()[0]
+        nu, q2, label, snap = N.compute(conn, fid, uk, uk_qty)
+        keep_alc = e.get("alcohol_g") if alc_pct is None else None  # sin volumen no hay % vol: los gramos se quedan en lo apuntado
+        conn.execute("UPDATE entries SET kind='producto', food_id=?, unit_key=?, quantity=?, factor=?, unit_label=?, kcal=?, protein_g=?, carbs_g=?, fat_g=?, "
+                     "missing=?, quality=?, snapshot=?, kcal_min=NULL, kcal_max=NULL, alcohol_g=?, image=NULL, updated_at=? WHERE id=?",
+                     (fid, uk, uk_qty, uk_qty, label, nu["kcal"], nu["protein_g"], nu["carbs_g"], nu["fat_g"], json.dumps(nu["missing"]), q2,
+                      json.dumps(snap, ensure_ascii=False), keep_alc, ts(), eid))
+    return {"food": food_summary(conn, N.get_food(conn, fid)), "entry": entry_out(get_entry(conn, eid))}
+
+
+def _dose_only(conn, food_id, unit_key=None, qty=None):
+    """¿Es la toma de un suplemento o de la píldora (sin apenas kcal)? Eso se puede marcar o desmarcar también en un día
+    cerrado: no cambia el balance del día (p. ej. apuntar ayer la píldora que se te olvidó marcar)."""
+    f = conn.execute("SELECT category, name FROM foods WHERE id=?", (food_id,)).fetchone()
+    if not f or not (re.search(r"suplement", f["category"] or "", re.I) or re.search(r"p[ií]ldora", f["name"] or "", re.I)):
+        return False
+    try:
+        nu = N.compute(conn, food_id, unit_key, qty)[0] if unit_key else None
+    except Exception:
+        return False
+    return nu is not None and (nu.get("kcal") or 0) <= 5
+
+
 def delete_entry(conn, eid, source="web"):
     e = get_entry(conn, eid)
     with tx(conn, "delete_entry", source, e["date"], ref=eid, payload={"name": e["name"]}):
-        ensure_open(conn, e["date"])
+        if not (e.get("food_id") and _dose_only(conn, e["food_id"], e["unit_key"], e["quantity"])):
+            ensure_open(conn, e["date"])
         conn.execute("UPDATE entries SET deleted_at=? WHERE id=?", (ts(), eid))
     return {"ok": True, "id": eid}
 
@@ -1194,7 +1316,8 @@ def delete_entry(conn, eid, source="web"):
 def restore_entry(conn, eid, source="web"):
     e = get_entry(conn, eid)
     with tx(conn, "restore_entry", source, e["date"], ref=eid):
-        ensure_open(conn, e["date"])
+        if not (e.get("food_id") and _dose_only(conn, e["food_id"], e["unit_key"], e["quantity"])):
+            ensure_open(conn, e["date"])
         conn.execute("UPDATE entries SET deleted_at=NULL, updated_at=? WHERE id=?", (ts(), eid))
     return entry_out(get_entry(conn, eid))
 
@@ -1718,9 +1841,11 @@ def close_day(conn, d, force=False, source="web"):
     chk = close_check(conn, d)
     if get_day_row(conn, d)["status"] == "cerrado":
         raise ClosedDayError("El día %s ya está cerrado" % d)
-    if chk["needs_neat"] and chk.get("neat_hint"):  # con reloj: el día a día es lo que dice el reloj (si no se ha cambiado)
+    if chk["needs_neat"] and chk.get("neat_hint"):  # con reloj: el día a día sugerido (si no se ha elegido otro)
         conn.execute("UPDATE days SET neat_kcal=?, updated_at=? WHERE date=?", (chk["neat_hint"]["kcal"], ts(), d))
         chk["needs_neat"] = False
+    if chk.get("neat_hint"):  # lo que se sugirió (con sus números), para poder ver luego qué se sugirió y qué se eligió
+        conn.execute("UPDATE days SET neat_hint=? WHERE date=?", (json.dumps(chk["neat_hint"], ensure_ascii=False), d))
     if chk["needs_neat"]:
         raise ValidationError("Antes de cerrar hay que elegir cómo fue el día (sin contar los pasos): cama, casa, ligero, normal, activo o muy activo")
     pend = [w for w in chk["warnings"] if w.get("code") == "entreno"]
