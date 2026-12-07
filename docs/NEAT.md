@@ -34,6 +34,12 @@ Revisión del 6 dic 2026, a raíz del sábado 5 de diciembre de Eulogio.
 
 El agregado no guarda una relación estable con los pasos. Afectaba a todos los días con reloj, no solo al 5. La sugerencia antigua se aplicaba sola al cerrar el día si no se elegía otra cosa.
 
+**Confirmado (7 dic, capturas de Health Connect):** las «Calorías quemadas en actividad» del día 5 son registros del **móvil**
+(«Redmi Note 14 Pro+ 5G»), cada 1–11 minutos, casi todo el día (p. ej. 22:16–22:27 · 34 kcal), además de muchos de 0,1 kcal.
+No hay duplicados (cada rato sale una vez). Es la estimación del propio móvil por su movimiento: la del día 5 (995 kcal) es la
+suma de esos registros. Zepp solo escribe «Calorías totales». Remedio: quitarle al móvil el permiso de escribir «Calorías
+activas» en Health Connect (o fijar `neat_fuente` = `registros`, que usa solo lo de Zepp).
+
 ## Lo que dice la evidencia
 
 - **Las kcal de los relojes de muñeca fallan mucho en valor absoluto.** Ninguna marca baja de un 30 % de error medio en gasto energético (revisión sistemática de JMIR 2022, 35060915). Incluso los aparatos recientes fallan un 10–40 % frente a la calorimetría (revisión de Frontiers in Digital Health 2026). El metaanálisis de BJSM 2020 (O'Driscoll y col.) encuentra errores grandes y muy distintos según la actividad.
