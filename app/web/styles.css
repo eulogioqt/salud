@@ -3533,9 +3533,9 @@ input[type=date], input[type=time], input[type=month] { min-width: 0; max-width:
 
 /* ≈ y ojo junto al nombre: con aire (en las tarjetas de Comida iban pegados al texto) */
 .tile .tn .n-b { display: inline-flex; margin-left: 6px; vertical-align: -3px; }
-.n-row .t > b { gap: 7px; }
+.n-row .t > b { gap: 6px; }
 .n-row .t > b > .n-b { margin-left: 0; }
-.n-row .t > b > .n-b + .n-b { margin-left: 1px; }
+.n-row .t > b > .n-b + .n-b { margin-left: -3px; }  /* ≈ y ojo juntos (3 px entre ellos), separados del nombre */
 
 /* Ciclo: el día que estás viendo, la píldora de cada día en el calendario, ajustes abajo y «Días» */
 .cy-day-note { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 10px; border-radius: 10px; background: var(--surface-2); font-size: 13.5px; color: var(--muted); }
