@@ -16,3 +16,6 @@ app/tools/
 CLAUDE.local.md
 .salud_token
 *.token
+
+# Cosas locales de desarrollo (y la clave de despliegue de Claude): nunca al repositorio
+_dev/
