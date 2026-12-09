@@ -8,8 +8,8 @@ Las ideas sin acordar (para más adelante) van en `IDEAS.md`.
 
 ## Pendiente (acordado, sin hacer)
 
-- **Desplegar la ronda del 6 dic** (todo lo de «Hecho · 6 dic» de abajo está hecho y probado en local, falta subirlo): el despliegue ya no se puede lanzar desde aquí (la conexión con el ordenador ahora es una máquina aparte, sin `ssh hetzner` ni git); se hace con `desplegar.bat` en la carpeta Salud.
-- **Datos de Raquel** (6 dic, permiso de lectura dado): pasos (su app 6.000, Salud 3.000, otra 9.000), kcal activas muy bajas y un día con 2 h de sueño. Hace falta el resultado de `diag_datos.py` (lo lanza `desplegar.bat`) para ver los orígenes y arreglarlo.
+- **Raquel: ¿Mi Fitness o Conduit?** (9 dic, cuando Eulogio esté con ella): en el iPhone, Salud → Pasos → Mostrar todos los datos del 7 dic, sumar solo Mi Fitness (≈4.200 = Mi Fitness escribe a medias; ≈6.000 = Conduit se deja datos). Igual con el sueño de las noches 4→5 (00:13–03:08) y 7→8 (05:14–07:01). Según lo que salga, ajustes de Mi Fitness o de Conduit.
+- **Recalcular los pasos de los días abiertos de Raquel desde el 29 nov** (9 dic): pendiente de que Eulogio diga que sí (copia antes; los cerrados no se tocan). Desde el 9 dic los días nuevos ya cuentan bien (en cada hora el origen con más pasos).
 - **«Calorías activas» del móvil de Eulogio** (7 dic): las escribe el propio móvil (Redmi Note 14 Pro+), no Zepp. Falta saber qué app del móvil es (pestaña «Acceso») y quitarle el permiso; tras desplegar, fijar `neat_fuente` = `registros`. Ver `NEAT.md`.
 - **Fotos de Mercadona para los productos Hacendado** (6 dic, propuesta): la tienda online de Mercadona tiene foto de cada producto; se podría buscar por código de barras al completar un producto Hacendado. Sin hacer.
 - **Aviso en Hoy si falta el sueño** (5 dic, propuesta sin respuesta): si a mediodía hay pulso de la noche pero ningún sueño, recordar «Sincronizar ahora» en HC Webhook. Alternativa si HC Webhook sigue fallando: una app Android propia (plan B).
@@ -24,6 +24,8 @@ Las ideas sin acordar (para más adelante) van en `IDEAS.md`.
 - **Día «de dormir a dormir»** (28 nov, en mínimo): ver `IDEAS.md`.
 
 ## Hecho (desplegado)
+
+- 9 dic: desplegada la ronda del 6–7 dic; Claude vuelve a desplegar solo (clave propia, ver `deploy/LEEME.md`). Pasos: en cada hora el origen con más pasos (Mi Fitness pasaba a Apple Salud la mitad); kcal activas: sin sumar iPhone y reloj.
 
 - 6 dic (hecho y probado; ver «Desplegar la ronda del 6 dic»):
   - Día a día con el reloj rehecho (relativo a tus días, sin el tope de 600, con «¿De dónde sale?»; `NEAT.md`).
