@@ -570,7 +570,7 @@ def _active_sources(conn, d, prof=None):
     wks += [(_dt(r["start"]), _dt(r["end"])) for r in conn.execute("SELECT start, end FROM hc_sessions WHERE substr(start,1,10)=? AND end IS NOT NULL", (d,))]
     in_wk = lambda s0, e0: any(_mins(max(s0, x), min(e0, y)) >= 0.5 * max(1, _mins(s0, e0)) for x, y in wks)
     out = {}
-    reg = 0.0; n = 0
+    reg = {}  # por app: el iPhone y la app del reloj apuntan las mismas kcal de andar; se toma la app que más tenga, sin sumar
     for r in conn.execute("SELECT kind, start, end, value, origin FROM metric_samples WHERE kind IN ('kcal_activas','kcal_totales') AND start>=? AND start<? AND end IS NOT NULL",
                           (a, b)):
         if (r["origin"] or "") in HEVY or r["value"] is None:
@@ -583,9 +583,10 @@ def _active_sources(conn, d, prof=None):
             continue  # de verdad totales (con el metabolismo): no son de actividad
         if in_wk(s0, e0):
             continue
-        reg += r["value"]; n += 1
-    if n:
-        out["registros"] = round(reg, 1)
+        o = r["origin"] or ""
+        reg[o] = reg.get(o, 0.0) + r["value"]
+    if reg:
+        out["registros"] = round(max(reg.values()), 1)
     ag = conn.execute("SELECT SUM(value) FROM metric_samples WHERE kind='kcal_activas' AND origin IS NULL AND substr(start,1,10)=? AND "
                       "(julianday(end)-julianday(start))>=0.95", (d,)).fetchone()[0]
     if ag is not None:

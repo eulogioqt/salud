@@ -397,6 +397,19 @@ MIGRATIONS = [
     ALTER TABLE foods ADD COLUMN old_code TEXT;
     ALTER TABLE days ADD COLUMN neat_hint TEXT;
     """,
+    # v27 — pasos: en cada hora cuenta el origen que MÁS pasos tenga (el reloj o el móvil), no siempre el reloj. Mi Fitness
+    # pasa a Apple Salud solo parte de sus pasos (horas sueltas): con «manda el reloj» salía la mitad de lo andado. Nunca
+    # se suman los dos (cuentan los mismos pasos); con empate, el reloj.
+    """
+    DROP VIEW steps_v;
+    CREATE VIEW steps_v AS
+        WITH h AS (SELECT substr(start,1,13) AS hr, origin AS o, MIN(prio) AS p, SUM(steps) AS n FROM step_buckets GROUP BY hr, origin),
+             w AS (SELECT hr, o FROM h h1 WHERE h1.n > 0 AND NOT EXISTS (SELECT 1 FROM h h2 WHERE h2.hr=h1.hr AND h2.n > 0 AND
+                     (h2.n > h1.n OR (h2.n = h1.n AND (h2.p < h1.p OR (h2.p = h1.p AND h2.o < h1.o)))))
+                   UNION SELECT hr, MIN(o) FROM h GROUP BY hr HAVING MAX(n) = 0)
+        SELECT b.start, b.end, b.steps, b.received_at, b.origin FROM step_buckets b
+        JOIN w ON substr(b.start,1,13)=w.hr AND b.origin=w.o;
+    """,
 ]
 
 

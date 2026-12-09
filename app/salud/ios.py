@@ -7,7 +7,7 @@ La app «Conduit Health Sync» manda lotes así (JSON):
                              "quantity": {"value", "unit"}  |  "workout": {"activityType", "durationSeconds", "totalEnergyKcal", "brandName"}}]}]}
 Se traduce a lo que ya entiende `core.ingest_health` (pasos por tramos, medidas de la báscula y sesiones de ejercicio),
 así a la web le da igual de qué móvil venga. Los pasos van con su origen (iPhone, Apple Watch, pulsera de Zepp…):
-cada uno cuenta los mismos pasos, así que por cada hora manda el reloj o la pulsera y el iPhone solo si no hay (nunca la suma). Pulsaciones, sueño,
+cada uno cuenta los mismos pasos, así que en cada hora cuenta el que más tenga (nunca la suma: Mi Fitness pasa a Apple Salud solo parte de los suyos). Pulsaciones, sueño,
 energía, distancia, SpO2, HRV… pasan como métricas.
 """
 from __future__ import annotations

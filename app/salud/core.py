@@ -2346,7 +2346,7 @@ def ingest_health(conn, payload, source="health"):
                 conn.execute("DELETE FROM step_buckets WHERE substr(start,1,10)=? AND start<>? AND "
                              "(julianday(end)-julianday(start))*24 > 3", (key[:10], key))
             org = str(r.get("origin") or ((r.get("metadata") or {}).get("data_origin")) or "")[:60]
-            prio = 2 if r.get("phone") else 1  # el móvil solo cuenta en las horas en que no hay pasos del reloj
+            prio = 2 if r.get("phone") else 1  # con los mismos pasos en una hora, gana el reloj (si no, el que más tenga)
             conn.execute("INSERT INTO step_buckets(start, end, steps, received_at, origin, prio) VALUES(?,?,?,?,?,?) "
                          "ON CONFLICT(start, origin) DO UPDATE SET end=excluded.end, steps=excluded.steps, received_at=excluded.received_at, prio=excluded.prio",
                          (key, end.strftime("%Y-%m-%dT%H:%M:%S"), cnt, ts(), org, prio))

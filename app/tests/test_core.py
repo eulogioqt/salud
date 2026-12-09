@@ -724,9 +724,9 @@ class TestIphoneConduit(Base):
         r = core.ingest_health(self.conn, hc, "movil")
         # 9 h: solo el iPhone (800); 10 h: iPhone 200 y la pulsera 999 cuentan los mismos pasos → la pulsera, no la suma
         self.assertEqual(r["dias"][0]["pasos"], 800 + 999)
-        # aunque el iPhone cuente más en una hora, si el reloj tiene pasos esa hora, manda el reloj
+        # en cada hora cuenta el que más tenga (Mi Fitness pasa a Apple Salud solo parte de sus pasos): nunca la suma
         core.ingest_health(self.conn, {"steps": [{"start_time": "2026-11-12T11:30:00+01:00", "end_time": "2026-11-12T11:40:00+01:00", "count": 5000, "origin": "ip", "phone": True}]}, "movil")
-        self.assertEqual(core.get_day_row(self.conn, "2026-11-12")["steps"], 800 + 999)
+        self.assertEqual(core.get_day_row(self.conn, "2026-11-12")["steps"], 800 + 5000)
         bm = self.conn.execute("SELECT weight_kg, fat_pct FROM body_metrics WHERE deleted_at IS NULL").fetchone()
         self.assertAlmostEqual(bm["weight_kg"], 57.2); self.assertAlmostEqual(bm["fat_pct"], 20.7)
         se = self.conn.execute("SELECT type, title, duration_s FROM hc_sessions").fetchone()
@@ -754,8 +754,8 @@ class TestMiFitnessEnAppleSalud(Base):
                 {"uuid": "p2", "startUnixMs": ms("2026-12-03T07:09:00"), "endUnixMs": ms("2026-12-03T07:20:00"), "source": ph, "quantity": {"value": 2500, "unit": "count"}},
                 {"uuid": "p3", "startUnixMs": ms("2026-12-03T12:00:00"), "endUnixMs": ms("2026-12-03T12:10:00"), "source": ph, "quantity": {"value": 300, "unit": "count"}}]}]}
         core.ingest_health(self.conn, IOS.to_hc(p, "2026-12-01"), "movil")
-        # pasos: en la hora del reloj manda el reloj (aunque el iPhone cuente más); a las 12 solo hay iPhone
-        self.assertEqual(core.get_day_row(self.conn, "2026-12-03")["steps"], 1809 + 300)
+        # pasos: en cada hora el que más tenga (a las 7 el iPhone, 2500; a las 12 solo hay iPhone)
+        self.assertEqual(core.get_day_row(self.conn, "2026-12-03")["steps"], 2500 + 300)
         r = W.day_hr(self.conn, "2026-12-03")
         self.assertEqual(r["serie"], []); self.assertIsNone(r["media"])
         self.assertEqual(r["rangos"][0], ["07:00", "08:00", 52, 114]); self.assertEqual(r["max"], 142); self.assertEqual(r["min"], 52)
